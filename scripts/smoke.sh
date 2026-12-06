@@ -185,10 +185,10 @@ grep -q '"catalogue-k3f9"' "$CONFIG/state/counters.json" || fail "counters not w
 logged 'Tunnel connected' && fail "connected with a bogus token?" || true
 docker rm "$NAME" >/dev/null
 
-echo "== without the connector: TUNNEL_MODE=external, no token"
+echo "== without the connector: TUNNEL_MODE=external, no token; and a named time zone"
 docker run -d --name "$NAME" $AS_ME \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-  $MOUNTS -e TUNNEL_MODE=external -p 127.0.0.1::8080 \
+  $MOUNTS -e TUNNEL_MODE=external -e TZ=Europe/Madrid -p 127.0.0.1::8080 \
   "$IMAGE" >/dev/null
 PORT="$(docker port "$NAME" 8080 | head -1 | sed 's/.*://')"
 BASE="http://127.0.0.1:$PORT"
@@ -200,6 +200,12 @@ done
 [ "$(code /)" = 200 ] || fail "GET / in external mode"
 docker exec "$NAME" pdftunnel healthcheck >/dev/null || fail "healthcheck fails in external mode"
 logged 'TUNNEL_MODE=external' || fail "no external mode line"
+# Madrid is one or two hours ahead of UTC. Without the time zone data in the image a named
+# zone is read as UTC, and the log's times would be wrong without a word
+case "$(docker exec "$NAME" date +%z)" in
+  +0100 | +0200) ;;
+  *) fail "TZ=Europe/Madrid is not read: the image has no time zone data" ;;
+esac
 docker stop -t 15 "$NAME" >/dev/null
 EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
 [ "$EXIT" = 0 ] || fail "exit code $EXIT in external mode"

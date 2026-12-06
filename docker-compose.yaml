@@ -1,15 +1,27 @@
-# pdftunnel: publish PDFs and other files from ./config/files through a Cloudflare Tunnel.
+# pdftunnel 2.0: two containers from one image.
 #
-# 1. Create the tunnel in Zero Trust (Networks > Tunnels), give it a public hostname whose
-#    service is http://localhost:8080, and copy its token.
-# 2. Put the token in a .env file next to this one: TUNNEL_TOKEN=eyJ...
-# 3. mkdir -p config/files, drop the files there, docker compose up -d, then edit
-#    config/config.yaml (a commented example is written on first start; edits are picked up
-#    while running).
+#   pdftunnel        the public side: serves the documents under ./config/routes through a
+#                    Cloudflare Tunnel. It only reads them.
+#   pdftunnel-panel  the panel: one password; upload a PDF, choose its settings, get the link.
+#                    The only writer. No tunnel entry may lead to it.
 #
-# Nothing is published on this host: only cloudflared, inside the container, reaches the
-# server. The container runs as an unprivileged user (uid 1000), read-only, with every
-# capability dropped.
+# Before the first start (Docker makes a missing host path as a folder owned by root, and the
+# containers could then not write it, so make everything yourself, as the user they run as):
+#
+#   mkdir -p config/routes config/site config/state config/panel
+#   docker run --rm eduonieva/pdftunnel print-example-config > config/config.yaml
+#   # edit config/config.yaml: hosts: and panel.host
+#   docker run --rm -it eduonieva/pdftunnel hash-password   # save the line it prints as
+#                                                           # ./panel_password_hash
+#   printf 'TUNNEL_TOKEN=%s\n' 'eyJ...' > .env
+#   docker compose up -d
+#
+# At Cloudflare: one tunnel entry per host name of hosts:, with an empty path and the service
+# http://localhost:8080. Nothing for the panel's container.
+#
+# Both containers run as the same unprivileged user (uid 1000), read-only, with every
+# capability dropped. The folders must belong to that user; to run as yourself instead, set
+# the same `user:` line in both services.
 services:
   pdftunnel:
     image: eduonieva/pdftunnel:latest
@@ -21,20 +33,75 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    # The container's user must be able to read ./config and write config/state. Create the
-    # folder as yourself before the first start, or match your own ids here:
+    # 120 MiB was the highest under 200 downloads at once; see the wiki's Operations page
+    mem_limit: 512m
     # user: "1000:1000"
     volumes:
-      - ./config:/config
+      # A single file: when an editor or a deploy replaces it (a new file, then a rename), the
+      # containers keep the old one until they are restarted. Edit it in place, or restart.
+      - ./config/config.yaml:/config/config.yaml:ro
+      # A folder, so a replaced pages.yaml is seen at once
+      - ./config/site:/config/site:ro
+      - ./config/routes:/config/routes:ro
+      - ./config/state:/config/state
+      # - ./config/custom.css:/config/custom.css:ro   # your own stylesheet for the pages
     environment:
       - TUNNEL_TOKEN=${TUNNEL_TOKEN}
       - TZ=Etc/UTC
       # - API_TOKEN=            # enables /api/status for dashboards (bearer token)
       # - LOG_LEVEL=INFO
       # A value in environment: is readable by anyone who can run docker inspect. To keep the
-      # token in a file instead, mount it and name it: FILE__TUNNEL_TOKEN=/run/secrets/tunnel_token
+      # token in a file instead, add it under secrets: and name it:
+      # FILE__TUNNEL_TOKEN=/run/secrets/tunnel_token
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+  pdftunnel-panel:
+    image: eduonieva/pdftunnel:latest
+    container_name: pdftunnel-panel
+    command: ["admin"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp
+    # A sign-in takes about 64 MiB more than rest for a moment: 110 MiB was the highest
+    mem_limit: 256m
+    # user: "1000:1000"
+    volumes:
+      - ./config/config.yaml:/config/config.yaml:ro
+      - ./config/site:/config/site:ro
+      # The trash and the work folder for uploads are inside routes/: a delete, a replacement
+      # and a restore are renames, and a rename does not cross two mounts
+      - ./config/routes:/config/routes
+      - ./config/panel:/config/panel
+      - ./config/state:/config/state:ro
+    environment:
+      - FILE__PANEL_PASSWORD_HASH=/run/secrets/panel_password_hash
+      - TZ=Etc/UTC
+      # Behind a reverse proxy, name it here: without this every visitor has the proxy's
+      # address, and five wrong passwords by anyone lock everyone out for 15 minutes.
+      # - TRUSTED_PROXIES=172.30.0.2
+    secrets:
+      - panel_password_hash
+    # The panel speaks plain HTTP and has no tunnel. Reach it through an HTTPS proxy on a
+    # private network (a VPN address), which hands the Host header on unchanged: the sign-in
+    # cookie is only kept over HTTPS, or on http://localhost for a first try.
+    ports:
+      - "127.0.0.1:8081:8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+secrets:
+  # Compose hands this file in as it is on the host, with its owner and mode: the user of the
+  # containers must be able to read it (chmod a+r, or make it as that user).
+  panel_password_hash:
+    file: ./panel_password_hash
