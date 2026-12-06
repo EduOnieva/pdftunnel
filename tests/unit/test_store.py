@@ -111,8 +111,9 @@ def test_folder_without_route_yaml_is_broken(paths):
         ("path: /a\nfile: a.pdf\n", "host: Field required"),
         # What PyYAML raises no YAMLError for. Each one, uncaught, ended the reading of every
         # document: a day that does not exist, very deep nesting, half a character
-        (GOOD + "created: 2026-02-30\n", "route.yaml: not valid YAML: day is out of range"),
-        (GOOD + "created: 0000-01-01\n", "route.yaml: not valid YAML: year 0 is out of range"),
+        # After "not valid YAML:" come Python's own words, which 3.14 changed
+        (GOOD + "created: 2026-02-30\n", "route.yaml: not valid YAML: day "),
+        (GOOD + "created: 0000-01-01\n", "route.yaml: not valid YAML: year "),
         (GOOD + "title: " + "[" * 3000 + "]" * 3000 + "\n", "route.yaml: not valid YAML:"),
         (GOOD + 'title: "x\\uD800"\n', "route.yaml: not valid YAML: a text holds half a"),
         (GOOD + 'path: "/a\\uDCFF"\n', "route.yaml: not valid YAML: a text holds half a"),
