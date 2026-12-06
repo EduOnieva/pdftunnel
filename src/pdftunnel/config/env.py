@@ -1,21 +1,31 @@
-"""Environment variables: the process settings and the tunnel token.
+"""Environment variables: the process settings and the secrets.
 
 `FILE__<VAR>` names a file whose contents become the value (the linuxserver convention for
-Docker secrets) and beats a plain `<VAR>`. The token is the only secret, and it never lands
-in `config.yaml`.
+Docker secrets) and beats a plain `<VAR>`. Secrets never land in `config.yaml`.
 """
 
+import ipaddress
 import os
+from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic.fields import FieldInfo
-from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, PydanticBaseSettingsSource, SettingsConfigDict
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 FILE_PREFIX = "FILE__"
+LOOPBACK = "127.0.0.1"
+EVERY_ADDRESS = "0.0.0.0"  # noqa: S104 - in a container, behind whatever stands in front
+
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+class TunnelMode(StrEnum):
+    BUILTIN = "builtin"  # `run` starts and supervises its own cloudflared
+    EXTERNAL = "external"  # a shared connector or a reverse proxy carries the requests in
 
 
 class FileEnvSource(PydanticBaseSettingsSource):
@@ -48,10 +58,14 @@ class EnvSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore", case_sensitive=False)
 
     config_dir: Path = Path("/config")
-    # Loopback by default: only cloudflared, in the same container, reaches the server. Binding
-    # to 0.0.0.0 and mapping the port is for local testing, since it bypasses Cloudflare Access
-    web_bind: str = "127.0.0.1"
+    tunnel_mode: TunnelMode = TunnelMode.BUILTIN
+    # Unset: loopback for `run` with its own cloudflared, the only thing that must reach it;
+    # every address otherwise, where something else carries the requests in
+    web_bind: str | None = None
     web_port: int = Field(8080, ge=0, le=65535)  # 0 lets the OS pick a port
+    # Plain text with commas, not JSON: NoDecode keeps pydantic-settings from parsing it
+    trusted_proxies: Annotated[tuple[IPNetwork, ...], NoDecode] = ()
+    client_ip_header: str = "x-forwarded-for"
     tunnel_token: SecretStr | None = None
     api_token: SecretStr | None = Field(None, description="Bearer token that enables /api/status")
     cloudflared_bin: Path = Path("/usr/local/bin/cloudflared")
@@ -86,6 +100,38 @@ class EnvSettings(BaseSettings):
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError("is not a known IANA timezone") from exc
         return value
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def comma_separated(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        networks: list[IPNetwork] = []
+        for item in (part.strip() for part in value.split(",")):
+            if not item:
+                continue
+            try:
+                networks.append(ipaddress.ip_network(item, strict=False))
+            except ValueError as exc:
+                raise ValueError(
+                    f"{item!r} is not an address or a network such as 172.30.0.0/24"
+                ) from exc
+        return tuple(networks)
+
+    @field_validator("client_ip_header")
+    @classmethod
+    def header_name(cls, value: str) -> str:
+        name = value.strip().lower()
+        if not name or not all(c.isalnum() or c in "-_" for c in name) or not name.isascii():
+            raise ValueError("must be a header name such as x-forwarded-for")
+        return name
+
+    @property
+    def run_bind(self) -> str:
+        """Where `run` listens."""
+        if self.web_bind:
+            return self.web_bind
+        return LOOPBACK if self.tunnel_mode is TunnelMode.BUILTIN else EVERY_ADDRESS
 
     @field_validator("tunnel_token", "api_token")
     @classmethod

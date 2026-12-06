@@ -33,6 +33,7 @@ class TunnelState(StrEnum):
     CONNECTED = "connected"  # at least one connection registered
     DOWN = "down"  # the process exited; a restart is scheduled
     STOPPED = "stopped"  # we stopped it
+    EXTERNAL = "external"  # TUNNEL_MODE=external: no cloudflared of our own
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,21 @@ class TunnelStatus:
     last_error: str | None
     connected_since: datetime | None
     version: str | None = None  # cloudflared's, once read
+
+
+class ExternalTunnel:
+    """Stands in for the supervisor when something else carries the requests in."""
+
+    @property
+    def status(self) -> TunnelStatus:
+        return TunnelStatus(
+            state=TunnelState.EXTERNAL,
+            connections=0,
+            restarts=0,
+            last_exit_code=None,
+            last_error=None,
+            connected_since=None,
+        )
 
 
 SleepFn = Callable[[float], Awaitable[None]]

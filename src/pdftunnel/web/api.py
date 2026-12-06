@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from pdftunnel.access import HEADER, AccessDeniedError
 from pdftunnel.serve import NO_STORE
 from pdftunnel.store import Entry
+from pdftunnel.tunnel import TunnelState
 from pdftunnel.web.services import WebDeps
 
 log = logging.getLogger(__name__)
@@ -89,26 +90,41 @@ def _document(entry: Entry, deps: WebDeps, counts: dict[str, int]) -> dict[str, 
     return item
 
 
+def _tunnel(deps: WebDeps) -> dict[str, Any]:
+    tunnel = deps.tunnel.status
+    if tunnel.state is TunnelState.EXTERNAL:
+        nothing = dict.fromkeys(
+            (
+                "cloudflared_version",
+                "connections",
+                "restarts",
+                "last_exit_code",
+                "last_error",
+                "connected_since",
+            )
+        )
+        return {"mode": "external", "state": "external", **nothing}
+    return {
+        "mode": "builtin",
+        "cloudflared_version": tunnel.version,
+        "state": tunnel.state.value,
+        "connections": tunnel.connections,
+        "restarts": tunnel.restarts,
+        "last_exit_code": tunnel.last_exit_code,
+        "last_error": tunnel.last_error,
+        "connected_since": (
+            tunnel.connected_since.isoformat(timespec="seconds") if tunnel.connected_since else None
+        ),
+    }
+
+
 def status_payload(deps: WebDeps) -> dict[str, Any]:
     source = deps.source
-    tunnel = deps.tunnel.status
     counts = deps.counters.snapshot()
     documents = source.documents
     return {
         "version": deps.version,
-        "tunnel": {
-            "cloudflared_version": tunnel.version,
-            "state": tunnel.state.value,
-            "connections": tunnel.connections,
-            "restarts": tunnel.restarts,
-            "last_exit_code": tunnel.last_exit_code,
-            "last_error": tunnel.last_error,
-            "connected_since": (
-                tunnel.connected_since.isoformat(timespec="seconds")
-                if tunnel.connected_since
-                else None
-            ),
-        },
+        "tunnel": _tunnel(deps),
         "config": {
             "hosts": list(source.config.hosts),
             "documents": len(documents.entries),

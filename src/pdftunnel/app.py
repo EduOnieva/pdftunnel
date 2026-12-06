@@ -13,12 +13,14 @@ import uvicorn
 from pdftunnel import __version__
 from pdftunnel.access import AccessVerifier
 from pdftunnel.config import Config, ConfigError, ConfigWatcher, EnvSettings, load_config
+from pdftunnel.config.env import TunnelMode
 from pdftunnel.config.pages import Page, SitePages
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
 from pdftunnel.store import Documents, DocumentStore
-from pdftunnel.tunnel import TunnelSupervisor
+from pdftunnel.tunnel import ExternalTunnel, TunnelSupervisor
 from pdftunnel.web import create_app
+from pdftunnel.web.middleware import AddressRule
 
 log = logging.getLogger(__name__)
 
@@ -112,11 +114,12 @@ class LiveState:
 @dataclass
 class Deps:
     source: LiveState
-    tunnel: TunnelSupervisor
+    tunnel: TunnelSupervisor | ExternalTunnel
     counters: Counters
     version: str
     api_token: str | None
     paths: ConfigPaths
+    address_rule: AddressRule
 
     @property
     def site_dir(self) -> Path:
@@ -134,10 +137,13 @@ class Application:
 
     async def run(self) -> int:
         env = self.env
-        if env.tunnel_token is None:
+        builtin = env.tunnel_mode is TunnelMode.BUILTIN
+        if builtin and env.tunnel_token is None:
             raise ConfigError(
                 ["TUNNEL_TOKEN is not set: the token of the Cloudflare Tunnel is required"]
             )
+        if not builtin and env.tunnel_token is not None:
+            log.info("TUNNEL_TOKEN is not used: with TUNNEL_MODE=external no cloudflared starts")
         config = load_config(self.paths)
         if not config.hosts:
             log.warning(
@@ -147,24 +153,38 @@ class Application:
         watcher = ConfigWatcher(self.paths, config, on_change=live.update)
         counters = Counters(self.paths.counters_file)
         counters.load()
-        supervisor = TunnelSupervisor(env.cloudflared_bin, env.tunnel_token)
-        cloudflared_version = await supervisor.read_version()
+        supervisor = (
+            TunnelSupervisor(env.cloudflared_bin, env.tunnel_token)
+            if builtin and env.tunnel_token is not None
+            else None
+        )
+        if supervisor is not None:
+            version = await supervisor.read_version()
+            connector = f"with cloudflared {version or '(unknown version)'}"
+        else:
+            connector = "without its own connector (TUNNEL_MODE=external)"
         if env.api_token is None and not config.access.is_configured:
             log.info("Status API off: set API_TOKEN to enable /api/status")
 
         deps = Deps(
             source=live,
-            tunnel=supervisor,
+            tunnel=supervisor if supervisor is not None else ExternalTunnel(),
             counters=counters,
             version=__version__,
             api_token=env.api_token.get_secret_value() if env.api_token else None,
             paths=self.paths,
+            address_rule=AddressRule(
+                # 1.x's rule only for its own connector with no proxy in front
+                cloudflare=builtin and not env.trusted_proxies,
+                trusted_proxies=env.trusted_proxies,
+                header=env.client_ip_header,
+            ),
         )
         app = create_app(deps)
         server = uvicorn.Server(
             uvicorn.Config(
                 app,
-                host=env.web_bind,
+                host=env.run_bind,
                 port=env.web_port,
                 log_config=None,
                 access_log=False,
@@ -174,12 +194,12 @@ class Application:
             )
         )
         log.info(
-            "pdftunnel %s with cloudflared %s, %d host name(s), documents: %s; on %s:%d, config %s",
+            "pdftunnel %s %s, %d host name(s), documents: %s; on %s:%d, config %s",
             __version__,
-            cloudflared_version or "(unknown version)",
+            connector,
             len(config.hosts),
             live.documents.summary(),
-            env.web_bind,
+            env.run_bind,
             env.web_port,
             self.paths.config_file,
         )
@@ -205,17 +225,16 @@ class Application:
             loop.add_signal_handler(sig, _note_signal, server, sig)
 
         tasks = [
-            asyncio.create_task(coro, name=name)
-            for name, coro in (
-                ("tunnel", supervisor.run()),
-                ("config-watch", watch()),
-                ("counters", flush()),
-            )
+            asyncio.create_task(watch(), name="config-watch"),
+            asyncio.create_task(flush(), name="counters"),
         ]
+        if supervisor is not None:
+            tasks.append(asyncio.create_task(supervisor.run(), name="tunnel"))
         try:
             await self._serve(server)
         finally:
-            await supervisor.stop()
+            if supervisor is not None:
+                await supervisor.stop()
             for task in tasks:
                 task.cancel()
             for task in tasks:

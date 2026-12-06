@@ -20,3 +20,9 @@ async def test_answers_under_any_host(client):
     for host in ("127.0.0.1", "nope.example.net"):
         response = await client.get("/healthz", headers={"Host": host})
         assert response.status_code == 200
+
+
+async def test_healthy_in_external_mode_while_the_server_answers(client, deps):
+    deps.tunnel.state = TunnelState.EXTERNAL
+    response = await client.get("/healthz")
+    assert response.status_code == 200 and response.text == "ok\n"

@@ -1,13 +1,17 @@
 """What every public answer gets, whatever produced it: only GET and HEAD reach the application,
 the security headers and a Cache-Control are on every response (an unexpected error is answered
-here, so it has them too), a HEAD answer carries no body, and one access-log line per request.
+here, so it has them too), a HEAD answer carries no body, and one access-log line per request:
+`<address> <method> <host><path> <status> <bytes>B <time>ms`.
 """
 
+import ipaddress
 import logging
 import time
 from collections.abc import Awaitable, Callable, MutableMapping
+from dataclasses import dataclass
 from typing import Any
 
+from pdftunnel.config.env import IPNetwork
 from pdftunnel.serve import NO_STORE, SECURITY_HEADERS
 
 log = logging.getLogger("pdftunnel.access")
@@ -23,13 +27,68 @@ QUIET_PATHS = frozenset({"/healthz"})
 METHODS = frozenset({"GET", "HEAD"})
 
 
-def client_ip(scope: Scope) -> str:
-    """The visitor's address as Cloudflare saw it, or the socket peer when not behind it."""
-    for name, value in scope.get("headers", []):
-        if name == b"cf-connecting-ip":
-            return str(value.decode("latin-1"))
+@dataclass(frozen=True)
+class AddressRule:
+    """How to find the visitor's address. `cloudflare` is 1.x's rule (believe
+    Cf-Connecting-Ip), only for `run` with its own connector and no trusted proxies."""
+
+    cloudflare: bool = False
+    trusted_proxies: tuple[IPNetwork, ...] = ()
+    header: str = "x-forwarded-for"
+
+
+def _header_values(scope: Scope, name: bytes) -> list[str]:
+    values: list[str] = []
+    for key, value in scope.get("headers", []):
+        if key == name:
+            values += [part.strip() for part in value.decode("latin-1").split(",")]
+    return values
+
+
+def client_ip(scope: Scope, rule: AddressRule) -> str:
+    """The visitor's address, for the logs and the panel's sign-in limit. Nothing else uses it.
+
+    A header is believed only from a trusted peer, and only its last value: the one the
+    trusted proxy wrote. Whatever else a visitor sends in it is theirs to invent."""
     client = scope.get("client")
-    return str(client[0]) if client else "-"
+    peer = str(client[0]) if client else "-"
+    if rule.cloudflare:
+        values = _header_values(scope, b"cf-connecting-ip")
+        return values[0] if values else peer
+    try:
+        peer_address = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    if not any(peer_address in network for network in rule.trusted_proxies):
+        return peer
+    values = _header_values(scope, rule.header.encode("latin-1"))
+    if not values:
+        return peer
+    try:
+        return str(ipaddress.ip_address(values[-1]))
+    except ValueError:
+        return peer
+
+
+def _escaped(raw: bytes, keep: frozenset[int]) -> str:
+    """Every byte outside `keep` written as \\xNN: nothing a visitor sends can break a log line."""
+    return "".join(chr(b) if b in keep else f"\\x{b:02x}" for b in raw)
+
+
+_HOST_BYTES = frozenset(b"abcdefghijklmnopqrstuvwxyz0123456789.-:[]")
+# A path as it came over the wire is percent-encoded; anything else printable is kept
+_PATH_BYTES = frozenset(range(0x21, 0x7F))
+
+
+def request_line(scope: Scope) -> str:
+    """`<host><path>` as the request carried them: the Host header and the raw path."""
+    host = b""
+    for key, value in scope.get("headers", []):
+        if key == b"host":
+            host = value
+            break
+    raw_path = scope.get("raw_path") or scope.get("path", "").encode("utf-8")
+    return _escaped(host, _HOST_BYTES) + _escaped(raw_path, _PATH_BYTES)
 
 
 async def _plain(send: Send, status: int, text: str, extra: list[tuple[bytes, bytes]]) -> None:
@@ -49,8 +108,9 @@ async def _plain(send: Send, status: int, text: str, extra: list[tuple[bytes, by
 
 
 class HeadersAndAccessLog:
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, rule: AddressRule) -> None:
         self.app = app
+        self.rule = rule
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -95,9 +155,9 @@ class HeadersAndAccessLog:
             log.log(
                 level,
                 "%s %s %s %d %dB %.0fms",
-                client_ip(scope),
+                client_ip(scope, self.rule),
                 method,
-                path,
+                request_line(scope),
                 status,
                 sent,
                 (time.monotonic() - started) * 1000,

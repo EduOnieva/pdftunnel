@@ -65,7 +65,7 @@ def create_app(deps: WebDeps) -> FastAPI:
             deps.counters.hit(match.entry.id)
         return file_response(match, request, source.config.cache.max_age)
 
-    app.add_middleware(HeadersAndAccessLog)
+    app.add_middleware(HeadersAndAccessLog, rule=deps.address_rule)
     return app
 
 

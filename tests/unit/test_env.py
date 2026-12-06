@@ -3,15 +3,16 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from pdftunnel.config.env import EnvSettings
+from pdftunnel.config.env import EnvSettings, TunnelMode
 
 pytestmark = pytest.mark.usefixtures("clean_env")
 
 
 def test_defaults():
     env = EnvSettings()
-    assert env.config_dir == Path("/config")
-    assert env.web_bind == "127.0.0.1" and env.web_port == 8080
+    assert env.config_dir == Path("/config") and env.tunnel_mode is TunnelMode.BUILTIN
+    assert env.web_bind is None and env.run_bind == "127.0.0.1" and env.web_port == 8080
+    assert env.trusted_proxies == () and env.client_ip_header == "x-forwarded-for"
     assert env.tunnel_token is None and env.api_token is None
     assert env.cloudflared_bin == Path("/usr/local/bin/cloudflared")
     assert env.log_level == "INFO" and env.tz == "Etc/UTC"
@@ -53,7 +54,18 @@ def test_file_variable_unreadable(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("LOG_LEVEL", "LOUD"), ("TZ", "Mars/Olympus"), ("WEB_PORT", "70000"), ("RELOAD_SECONDS", "0")],
+    [
+        ("LOG_LEVEL", "LOUD"),
+        ("TZ", "Mars/Olympus"),
+        ("WEB_PORT", "70000"),
+        ("RELOAD_SECONDS", "0"),
+        ("TUNNEL_MODE", "shared"),
+        ("TRUSTED_PROXIES", "172.30.0.2, nope"),
+        ("TRUSTED_PROXIES", "172.30.0.0/33"),
+        ("TRUSTED_PROXIES", '["172.30.0.2"]'),
+        ("CLIENT_IP_HEADER", "x forwarded for"),
+        ("CLIENT_IP_HEADER", " "),
+    ],
 )
 def test_invalid_values(monkeypatch, name, value):
     monkeypatch.setenv(name, value)
@@ -64,3 +76,43 @@ def test_invalid_values(monkeypatch, name, value):
 def test_secret_is_not_printed(monkeypatch):
     monkeypatch.setenv("TUNNEL_TOKEN", "abc")
     assert "abc" not in repr(EnvSettings())
+
+
+class TestModeAndBind:
+    def test_external_mode_listens_on_every_address(self, monkeypatch):
+        monkeypatch.setenv("TUNNEL_MODE", "external")
+        env = EnvSettings()
+        assert env.tunnel_mode is TunnelMode.EXTERNAL and env.run_bind == "0.0.0.0"
+
+    def test_web_bind_wins_in_both_modes(self, monkeypatch):
+        monkeypatch.setenv("WEB_BIND", "10.1.2.3")
+        assert EnvSettings().run_bind == "10.1.2.3"
+        monkeypatch.setenv("TUNNEL_MODE", "external")
+        assert EnvSettings().run_bind == "10.1.2.3"
+
+
+class TestTrustedProxies:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("172.30.0.2", ["172.30.0.2/32"]),
+            ("172.30.0.0/24", ["172.30.0.0/24"]),
+            ("172.30.0.2, 10.0.0.0/8 ,fd00::/8", ["172.30.0.2/32", "10.0.0.0/8", "fd00::/8"]),
+            ("172.30.0.7/24", ["172.30.0.0/24"]),
+            ("", []),
+            (" , ", []),
+        ],
+    )
+    def test_plain_text_with_commas(self, monkeypatch, value, expected):
+        monkeypatch.setenv("TRUSTED_PROXIES", value)
+        assert [str(n) for n in EnvSettings().trusted_proxies] == expected
+
+    def test_through_a_file(self, monkeypatch, tmp_path):
+        secret = tmp_path / "proxies"
+        secret.write_text("172.30.0.2\n")
+        monkeypatch.setenv("FILE__TRUSTED_PROXIES", str(secret))
+        assert [str(n) for n in EnvSettings().trusted_proxies] == ["172.30.0.2/32"]
+
+    def test_the_header_name_is_lower_cased(self, monkeypatch):
+        monkeypatch.setenv("CLIENT_IP_HEADER", " CF-Connecting-IP ")
+        assert EnvSettings().client_ip_header == "cf-connecting-ip"

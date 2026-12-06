@@ -142,6 +142,9 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(__import__("os").environ):
         if name.startswith("FILE__") or name in {
             "CONFIG_DIR",
+            "TUNNEL_MODE",
+            "TRUSTED_PROXIES",
+            "CLIENT_IP_HEADER",
             "WEB_BIND",
             "WEB_PORT",
             "TUNNEL_TOKEN",

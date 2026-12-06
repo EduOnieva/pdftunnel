@@ -301,6 +301,8 @@ async def test_access_log_line(client, caplog):
         await client.head("/docs/a.pdf", headers={"CF-Connecting-IP": "203.0.113.9"})
         await client.get("/healthz")
     lines = [r.getMessage() for r in caplog.records if r.name == "pdftunnel.access"]
-    assert any(line.startswith("203.0.113.9 GET /docs/a.pdf 200") for line in lines)
-    assert any(line.startswith("203.0.113.9 HEAD /docs/a.pdf 200 0B") for line in lines)
+    assert any(line.startswith("203.0.113.9 GET docs.example.com/docs/a.pdf 200") for line in lines)
+    assert any(
+        line.startswith("203.0.113.9 HEAD docs.example.com/docs/a.pdf 200 0B") for line in lines
+    )
     assert not any("/healthz" in line for line in lines)  # quiet path

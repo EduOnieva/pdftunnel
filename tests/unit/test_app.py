@@ -8,6 +8,7 @@ import time
 from collections.abc import Awaitable, Callable
 
 import httpx
+import jwt
 import pytest
 
 from pdftunnel.app import Application, LiveState
@@ -15,6 +16,7 @@ from pdftunnel.config import EnvSettings, parse_config_text
 from pdftunnel.config.schema import AccessConfig, Config
 from pdftunnel.store import DocumentStore
 from tests.conftest import FAKES_BIN, HOST, OTHER, PDF, get_entry, write_document
+from tests.fakes.access import FakeKeys
 
 pytestmark = pytest.mark.usefixtures("clean_env")
 
@@ -254,3 +256,74 @@ async def test_run_serves_and_reloads_the_list_pages(paths, monkeypatch, caplog)
         await task
     assert "List pages: 1 working, 0 broken" in caplog.text
     assert f"site/pages.yaml: {third}: title: must have 1 to 80 characters" in caplog.text
+
+
+async def test_external_mode_starts_without_a_token_and_fetches_nothing(paths, monkeypatch, caplog):
+    fetched: list[str] = []
+
+    def fetch_data(self):
+        fetched.append(self.uri)
+        raise jwt.PyJWKClientConnectionError("no way out")
+
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", fetch_data)
+    port = free_port()
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("TUNNEL_MODE", "external")
+    monkeypatch.setenv("WEB_BIND", "127.0.0.1")
+    monkeypatch.setenv("WEB_PORT", str(port))
+    monkeypatch.setenv("API_TOKEN", "api")
+    monkeypatch.setenv("CLOUDFLARED_BIN", str(FAKES_BIN / "missing"))  # never started
+    paths.config_file.write_text(
+        f"hosts: [{HOST}, {OTHER}]\naccess:\n  team_domain: t\n  audience: aud\n"
+    )
+    caplog.set_level(logging.INFO)
+    task = asyncio.create_task(Application(EnvSettings(), paths).run())
+    async with httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{port}", headers={"Host": HOST}
+    ) as client:
+
+        async def healthy() -> bool:
+            try:
+                return (await client.get("/healthz")).status_code == 200
+            except httpx.ConnectError:
+                return False
+
+        await _until(healthy, 10)
+        assert (await client.get("/")).status_code == 200
+        status = (await client.get("/api/status", headers={"Authorization": "Bearer api"})).json()
+        assert fetched == []  # nothing yet: no document with access: true was asked for
+        assert (await client.get("/private")).status_code == 403  # no token: no fetch
+        assert fetched == []
+        token = {"Cf-Access-Jwt-Assertion": FakeKeys().token()}
+        assert (await client.get("/private", headers=token)).status_code == 403  # no way out
+        assert fetched == ["https://t.cloudflareaccess.com/cdn-cgi/access/certs"]
+    os.kill(os.getpid(), signal.SIGTERM)
+    async with asyncio.timeout(10):
+        assert await task == 0
+    assert status["tunnel"] == {
+        "mode": "external",
+        "state": "external",
+        "cloudflared_version": None,
+        "connections": None,
+        "restarts": None,
+        "last_exit_code": None,
+        "last_error": None,
+        "connected_since": None,
+    }
+    assert "without its own connector (TUNNEL_MODE=external)" in caplog.text
+    assert "cloudflared" not in caplog.text.replace("its own connector", "")
+
+
+async def test_external_mode_says_the_token_is_not_used(paths, monkeypatch, caplog):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("TUNNEL_MODE", "external")
+    monkeypatch.setenv("TUNNEL_TOKEN", "x")
+    monkeypatch.setenv("WEB_BIND", "127.0.0.1")
+    monkeypatch.setenv("WEB_PORT", str(free_port()))
+    caplog.set_level(logging.INFO)
+    task = asyncio.create_task(Application(EnvSettings(), paths).run())
+    await _until(lambda: _logged(caplog, "Uvicorn running"), 10)
+    os.kill(os.getpid(), signal.SIGTERM)
+    async with asyncio.timeout(10):
+        await task
+    assert caplog.text.count("TUNNEL_TOKEN is not used") == 1

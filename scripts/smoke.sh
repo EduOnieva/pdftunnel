@@ -138,5 +138,25 @@ EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
 docker logs "$NAME" 2>&1 | grep -q 'Stopped' || fail "no Stopped line"
 grep -q '"catalogue-k3f9"' "$CONFIG/state/counters.json" || fail "counters not written by id"
 grep -q 'Tunnel connected' <(docker logs "$NAME" 2>&1) && fail "connected with a bogus token?" || true
+docker rm "$NAME" >/dev/null
+
+echo "== without the connector: TUNNEL_MODE=external, no token"
+docker run -d --name "$NAME" $AS_ME \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+  $MOUNTS -e TUNNEL_MODE=external -p 127.0.0.1::8080 \
+  "$IMAGE" >/dev/null
+PORT="$(docker port "$NAME" 8080 | head -1 | sed 's/.*://')"
+BASE="http://127.0.0.1:$PORT"
+for _ in $(seq 1 50); do
+  [ "$(code /healthz)" = 200 ] && break
+  sleep 0.2
+done
+[ "$(code /healthz)" = 200 ] || fail "healthz is not 200 in external mode"
+[ "$(code /)" = 200 ] || fail "GET / in external mode"
+docker exec "$NAME" pdftunnel healthcheck >/dev/null || fail "healthcheck fails in external mode"
+docker logs "$NAME" 2>&1 | grep -q 'TUNNEL_MODE=external' || fail "no external mode line"
+docker stop -t 15 "$NAME" >/dev/null
+EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
+[ "$EXIT" = 0 ] || fail "exit code $EXIT in external mode"
 
 echo "OK"

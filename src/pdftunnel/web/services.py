@@ -9,6 +9,7 @@ from pdftunnel.config.schema import Config
 from pdftunnel.serve import Counters, RouteTable
 from pdftunnel.store import Documents
 from pdftunnel.tunnel import TunnelStatus
+from pdftunnel.web.middleware import AddressRule
 
 
 class ConfigSource(Protocol):
@@ -49,6 +50,11 @@ class WebDeps(Protocol):
     def version(self) -> str: ...
     @property
     def api_token(self) -> str | None: ...
+    @property
+    def address_rule(self) -> AddressRule:
+        """How the access log finds the visitor's address."""
+        ...
+
     @property
     def site_dir(self) -> Path: ...
     @property

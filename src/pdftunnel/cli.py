@@ -28,6 +28,7 @@ from pdftunnel.config import (
     format_validation_errors,
     load_config,
 )
+from pdftunnel.config.env import TunnelMode
 from pdftunnel.config.pages import EXAMPLE_PAGES, check_blocks, missing_pictures, read_pages_file
 from pdftunnel.logging_setup import configure_logging
 from pdftunnel.paths import ConfigPaths
@@ -184,7 +185,7 @@ def check_config(env: EnvSettings, paths: ConfigPaths, config: Config) -> int:
         flags = _flags(entry, table)
         print(line + (f"  [{', '.join(flags)}]" if flags else ""))
     _check_pages(paths, config, documents, table)
-    if env.tunnel_token is None:
+    if env.tunnel_mode is TunnelMode.BUILTIN and env.tunnel_token is None:
         print("run would refuse to start: TUNNEL_TOKEN is not set")
     if config.panel.host is None:
         print("admin would refuse to start: panel.host is not set in config.yaml")

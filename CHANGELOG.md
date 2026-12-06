@@ -40,6 +40,14 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
 - `check-config` lists the list pages with their cards, their problems, a named picture that is
   missing, and colour pairs whose contrast is low.
 - `pdftunnel list`: the documents as a table, with their state and opens.
+- `TUNNEL_MODE=external`: `run` starts no cloudflared and needs no `TUNNEL_TOKEN`; a shared
+  connector or a reverse proxy carries the requests in. It then listens on every address by
+  default, `/healthz` is healthy while the web server answers, and `/api/status` says
+  `"mode": "external"`. pdftunnel opens no connection of its own in this mode, except to fetch
+  Cloudflare's keys for a document with `access: true`.
+- `TRUSTED_PROXIES` (addresses or networks, separated by commas) and `CLIENT_IP_HEADER`
+  (default `x-forwarded-for`): the visitor's address in the logs comes from that header, its
+  last value, only when the request comes from a trusted proxy.
 - `site.language` (`en` or `es`) for the folder listings, and the `panel:` settings that the
   panel will read.
 
@@ -52,6 +60,10 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
 - Only `GET` and `HEAD` are answered, by the server itself; `HEAD` works wherever `GET` does,
   `/healthz` and `/api/status` included.
 - `pdftunnel token` makes 22 characters by default.
+- The access log line names the host: `<address> <method> <host><path> <status> <bytes>B
+  <time>ms`. It shows the path as it came, percent-encoded, so an address cannot write a line
+  break into the log.
+- `/api/status` has `tunnel.mode` (`builtin` or `external`).
 
 ## 1.1 - 2026-11-03
 

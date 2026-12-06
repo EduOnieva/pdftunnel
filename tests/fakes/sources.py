@@ -11,6 +11,7 @@ from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
 from pdftunnel.store import Documents, DocumentStore
 from pdftunnel.tunnel import TunnelState, TunnelStatus
+from pdftunnel.web.middleware import AddressRule
 
 
 class FakeTunnel:
@@ -72,6 +73,8 @@ class FakeDeps:
     api_token: str | None = None
     custom_css: str | None = None
     extra: dict[str, str] = field(default_factory=dict)
+    # As `run` with its own connector and no trusted proxies: 1.x's rule
+    address_rule: AddressRule = field(default_factory=lambda: AddressRule(cloudflare=True))
 
     @property
     def site_dir(self) -> Path:
