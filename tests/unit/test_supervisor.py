@@ -57,9 +57,11 @@ async def test_restarts_with_backoff_after_exit(record, monkeypatch, caplog):
         async with asyncio.timeout(10):
             while supervisor.status.restarts < 3:
                 await asyncio.sleep(0.05)
+        # Read before the stop: a child that is stopped while it starts ends on the signal,
+        # and its exit code would then be -15, not its own 1
+        status = supervisor.status
         await supervisor.stop()
         await task
-    status = supervisor.status
     assert status.last_exit_code == 1
     assert status.last_error is not None and "not valid" in status.last_error
     assert sleeps.delays[:3] == [0.01, 0.02, 0.02]
