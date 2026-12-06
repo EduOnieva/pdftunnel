@@ -31,12 +31,13 @@ from pdftunnel.config import (
 from pdftunnel.config.env import TunnelMode
 from pdftunnel.config.pages import EXAMPLE_PAGES, check_blocks, missing_pictures, read_pages_file
 from pdftunnel.logging_setup import configure_logging
-from pdftunnel.migrate import MigrateError, carry_out, make_plan
+from pdftunnel.migrate import HalfDoneError, MigrateError, carry_out, make_plan
 from pdftunnel.paths import ConfigPaths
-from pdftunnel.serve import Counters, RouteTable
+from pdftunnel.serve import Counters, RouteTable, site_picture
 from pdftunnel.store import Documents, DocumentStore, Entry
 from pdftunnel.web.pages import card_entries
 
+EXIT_FAILED = 1  # a command that began its work and could not finish it
 EXIT_CONFIG_ERROR = 2
 EXIT_START_ERROR = 3
 TOKEN_ALPHABET = string.ascii_lowercase + string.digits
@@ -229,7 +230,7 @@ def _check_pages(
     problems = [file_problem] if file_problem else []
     for host in sorted(result.broken):
         problems += result.broken[host]
-    for line in problems + missing_pictures(result.pages, paths.site_dir):
+    for line in problems + missing_pictures(result.pages, paths.site_dir, site_picture):
         print(f"  {line}")
     for host, page in sorted(result.pages.items()):
         for look in looks(page.colors.given(), page.colors_dark.given()):
@@ -254,7 +255,19 @@ def migrate_folder(paths: ConfigPaths, host: str, routes: list[str], *, act: boo
     if not act:
         print("Nothing was changed. Run again with --no-dry-run to do it.")
         return 0
-    carry_out(plan, paths)
+    try:
+        carry_out(plan, paths)
+    except HalfDoneError as exc:
+        print("Cannot finish:", file=sys.stderr)
+        print(f"  {exc}", file=sys.stderr)
+        print("  config.yaml was not replaced: 1.x still works with this folder.", file=sys.stderr)
+        print(
+            "  Before a new try: remove routes/; rename state/counters.v1.json back to "
+            "state/counters.json if it is there; delete config.v1.yaml if it is there (it is a "
+            "copy).",
+            file=sys.stderr,
+        )
+        return EXIT_FAILED
     print(
         "Done. files/ was left as it is: delete it once the new layout is checked. "
         "The way back: stop the 2.0 container, rename config.v1.yaml to config.yaml and "

@@ -45,7 +45,8 @@ ENV PATH=/opt/venv/bin:$PATH \
 USER pdftunnel
 # No VOLUME line: with mounts on sub-folders of /config, Docker would add an unnamed volume at
 # /config as well, and a forgotten mount would be written there without a word. Without it, a
-# forgotten mount fails at once on the read-only root
+# forgotten mount shows at once on the read-only root: `run` warns that it cannot create
+# state/ and keeps the counters in memory
 # Informational: the server listens on the loopback interface unless WEB_BIND says otherwise
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

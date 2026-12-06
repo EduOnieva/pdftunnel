@@ -18,6 +18,7 @@ from pdftunnel.config.pages import (
 )
 from pdftunnel.config.schema import Config, Language
 from pdftunnel.paths import ConfigPaths
+from pdftunnel.serve import site_picture
 
 HOST = "docs.example.com"
 OTHER = "other.example.org"
@@ -199,6 +200,23 @@ class TestReadFile:
         assert str(read_pages_file(folder)[1]).startswith("site/pages.yaml: cannot read")
 
 
+# What PyYAML raises no YAMLError for, or loads into something no page can send
+NOT_LOADABLE = [
+    "since: 2026-02-30",
+    "deep: " + "[" * 3000 + "]" * 3000,
+    'half: "x\\uD800"',
+]
+
+
+@pytest.mark.parametrize("text", NOT_LOADABLE)
+def test_text_yaml_cannot_load_is_a_problem_of_the_whole_file(tmp_path, text):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(f"{HOST}:\n  title: T\n{text}\n")
+    blocks, problem = read_pages_file(bad)
+    assert blocks is None and problem is not None
+    assert problem.startswith("site/pages.yaml: not valid YAML:") and "\n" not in problem
+
+
 def _paths(tmp_path) -> ConfigPaths:
     paths = ConfigPaths(tmp_path)
     paths.site_dir.mkdir()
@@ -219,7 +237,7 @@ ONE_BROKEN = f"{HOST}:\n  title: Guides\n  colors: {{accent: red}}\n{OTHER}:\n  
 class TestSitePages:
     def test_startup_with_no_folder_or_file(self, tmp_path, caplog):
         paths = ConfigPaths(tmp_path)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         with caplog.at_level(logging.INFO):
             pages.load(CONFIG)
         assert pages.pages == {} and pages.problems() == []
@@ -228,7 +246,7 @@ class TestSitePages:
     def test_startup_with_a_broken_block(self, tmp_path, caplog):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(ONE_BROKEN)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         with caplog.at_level(logging.INFO):
             pages.load(CONFIG)
         assert list(pages.pages) == [OTHER] and pages.get(HOST) is None
@@ -242,7 +260,7 @@ class TestSitePages:
     def test_startup_with_a_broken_file(self, tmp_path, caplog, text):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(text)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         with caplog.at_level(logging.INFO):
             pages.load(CONFIG)
         assert pages.pages == {}
@@ -252,7 +270,7 @@ class TestSitePages:
     def test_unreadable_file_at_startup_and_while_running(self, tmp_path, caplog):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(GOOD)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         paths.pages_file.chmod(0)
         try:
             pages.load(CONFIG)
@@ -274,7 +292,7 @@ class TestSitePages:
     def test_a_broken_edit_keeps_the_last_good_page(self, tmp_path, caplog):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(GOOD)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         pages.load(CONFIG)
         _write(paths.pages_file, ONE_BROKEN)
         with caplog.at_level(logging.WARNING):
@@ -288,7 +306,7 @@ class TestSitePages:
     def test_a_broken_file_while_running_keeps_every_page(self, tmp_path):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(GOOD)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         pages.load(CONFIG)
         _write(paths.pages_file, "docs.example.com: [")
         pages.poll(CONFIG)
@@ -296,11 +314,23 @@ class TestSitePages:
         assert len(pages.pages) == 2
         assert pages.problems()[0].startswith("site/pages.yaml: not valid YAML")
 
+    @pytest.mark.parametrize("text", NOT_LOADABLE)
+    def test_an_edit_yaml_cannot_load_keeps_every_page(self, tmp_path, text):
+        paths = _paths(tmp_path)
+        paths.pages_file.write_text(GOOD)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
+        pages.load(CONFIG)
+        _write(paths.pages_file, GOOD + text + "\n")
+        pages.poll(CONFIG)
+        assert pages.poll(CONFIG)  # read, and found broken: no error left the poll
+        assert len(pages.pages) == 2
+        assert pages.problems()[0].startswith("site/pages.yaml: not valid YAML")
+
     @pytest.mark.parametrize("cut", ["", "docs.example.com:\n  title: Gui", "docs.exam"])
     def test_missing_empty_or_cut_at_one_check_keeps_every_page(self, tmp_path, cut):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(GOOD)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         pages.load(CONFIG)
         paths.pages_file.unlink()
         assert not pages.poll(CONFIG)
@@ -316,7 +346,7 @@ class TestSitePages:
     def test_missing_or_empty_at_two_checks_takes_the_pages_away(self, tmp_path, gone):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(GOOD)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         pages.load(CONFIG)
         if gone == "missing":
             paths.pages_file.unlink()
@@ -329,7 +359,7 @@ class TestSitePages:
     def test_a_block_taken_out_takes_its_page_away(self, tmp_path):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(GOOD)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         pages.load(CONFIG)
         _write(paths.pages_file, f"{HOST}:\n  title: Guides\n")
         pages.poll(CONFIG)
@@ -338,7 +368,7 @@ class TestSitePages:
 
     def test_a_file_that_arrives_later(self, tmp_path):
         paths = ConfigPaths(tmp_path)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         pages.load(CONFIG)
         paths.site_dir.mkdir()
         paths.pages_file.write_text(GOOD)
@@ -349,7 +379,7 @@ class TestSitePages:
     def test_a_host_name_that_leaves_and_comes_back(self, tmp_path):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(GOOD)
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         pages.load(CONFIG)
         pages.recheck(Config(hosts=[HOST]))
         assert list(pages.pages) == [HOST]
@@ -357,10 +387,30 @@ class TestSitePages:
         pages.recheck(CONFIG)
         assert len(pages.pages) == 2 and pages.problems() == []
 
+    def test_a_picture_the_page_would_leave_out_is_reported_as_missing(self, tmp_path):
+        """One check for the page, the report and check-config: a link that leaves site/, or
+        that leads to pages.yaml, is a picture that is not there."""
+        paths = _paths(tmp_path)
+        (tmp_path / "outside.png").write_bytes(b"png")
+        (paths.site_dir / "logo.png").symlink_to(tmp_path / "outside.png")
+        (paths.site_dir / "preview.png").symlink_to(paths.pages_file)
+        (paths.site_dir / "real.png").write_bytes(b"png")
+        (paths.site_dir / "icon.png").symlink_to(paths.site_dir / "real.png")
+        paths.pages_file.write_text(
+            f"{HOST}:\n  title: T\n  logo: logo.png\n  image: preview.png\n"
+            "  links:\n    - {name: A, url: 'https://a.example/', icon: icon.png}\n"
+        )
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
+        pages.load(CONFIG)
+        assert pages.problems() == [
+            f"site/pages.yaml: {HOST}: logo: logo.png is not in site/",
+            f"site/pages.yaml: {HOST}: image: preview.png is not in site/",
+        ]
+
     def test_missing_pictures_are_reported_and_the_page_works(self, tmp_path, caplog):
         paths = _paths(tmp_path)
         paths.pages_file.write_text(f"{HOST}:\n  title: T\n  logo: logo.png\n")
-        pages = SitePages(paths.pages_file, paths.site_dir)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         with caplog.at_level(logging.INFO):
             pages.load(CONFIG)
         assert pages.get(HOST) is not None

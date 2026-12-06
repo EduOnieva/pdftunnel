@@ -9,6 +9,7 @@ the folder a 2.0 folder, so a failure before it leaves 1.x working.
 import hashlib
 import json
 import re
+import shutil
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -18,7 +19,13 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from pdftunnel.config.loader import format_validation_errors, without_empty_values
+from pdftunnel.config.loader import (
+    YamlError,
+    format_validation_errors,
+    read_yaml,
+    without_empty_values,
+)
+from pdftunnel.config.pages import Page
 from pdftunnel.config.schema import ROUTE_FILE, Document, check_host_name
 from pdftunnel.migrate import v1
 from pdftunnel.paths import ConfigPaths
@@ -33,6 +40,11 @@ class MigrateError(Exception):
     def __init__(self, problems: list[str]) -> None:
         super().__init__("; ".join(problems))
         self.problems = problems
+
+
+class HalfDoneError(Exception):
+    """`--no-dry-run` could not finish: the step it was at, and why. `config.yaml` is written
+    last, so it is still the 1.x file and 1.x still works with the folder."""
 
 
 def readable_part(label: str) -> str:
@@ -83,8 +95,8 @@ def _read_v1(paths: ConfigPaths) -> v1.Config:
     except (OSError, UnicodeDecodeError) as exc:
         raise MigrateError([f"cannot read {paths.config_file}: {exc}"]) from exc
     try:
-        data: Any = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        data: Any = read_yaml(text)
+    except YamlError as exc:
         raise MigrateError([f"config.yaml: not valid YAML: {exc}"]) from exc
     if data is None:
         data = {}
@@ -99,7 +111,10 @@ def _read_v1(paths: ConfigPaths) -> v1.Config:
         raise MigrateError(["config.yaml is not a valid 1.x file either:", *problems]) from exc
 
 
-def _check_routes_folder(paths: ConfigPaths) -> None:
+def _check_folder(paths: ConfigPaths) -> None:
+    """Refuse a folder where a run would write over something: documents that are already
+    under routes/, or a backup of an earlier run."""
+    problems: list[str] = []
     try:
         taken = sorted(
             child.name
@@ -107,15 +122,27 @@ def _check_routes_folder(paths: ConfigPaths) -> None:
             if not child.name.startswith(".") and child.is_dir()
         )
     except FileNotFoundError:
-        return
+        taken = []
     if taken:
-        raise MigrateError(
-            [
-                f"routes/ already holds {', '.join(taken)}. If an earlier migrate stopped "
-                "half-way, remove routes/ (and, if state/counters.v1.json is there, rename it "
-                "back to state/counters.json) before a new try"
-            ]
+        problems.append(
+            f"routes/ already holds {', '.join(taken)}. If an earlier migrate stopped "
+            "half-way, remove routes/ (and, if state/counters.v1.json is there, rename it "
+            "back to state/counters.json) before a new try"
         )
+    if paths.config_backup.exists():
+        problems.append(
+            "config.v1.yaml is already there, and migrate never writes over a backup. Move it "
+            "away first, or delete it if it is a copy of this config.yaml"
+        )
+    # After a run that stopped half-way this is the only copy of the 1.x counts
+    if paths.counters_backup.exists() and paths.counters_file.exists():
+        problems.append(
+            "state/counters.v1.json is already there, and migrate never writes over a backup. "
+            "If an earlier migrate stopped half-way, rename it back to state/counters.json; "
+            "if not, move it away first"
+        )
+    if problems:
+        raise MigrateError(problems)
 
 
 def _hosts(main_host: str, overrides: list[str], routes: list[v1.Route]) -> dict[str, str]:
@@ -172,11 +199,33 @@ def _served_file(files_dir: Path, candidate: Path) -> Path | None:
     return resolved if resolved.is_relative_to(root) and resolved.is_file() else None
 
 
+def _why_not_served(files_dir: Path, candidate: Path, kind: str = "regular file") -> str:
+    """Why 1.x would not serve `candidate`, in the plan's words."""
+    try:
+        resolved = candidate.resolve(strict=True)
+        root = files_dir.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return "is a link to nothing" if candidate.is_symlink() else "is missing"
+    if not resolved.is_relative_to(root):
+        if candidate.is_symlink():
+            return "is a link that leaves files/"
+        return "lies behind a link that leaves files/"
+    return f"is not a {kind}"
+
+
+def _note(what: str, reason: str) -> str:
+    """One problem line of the plan. What is missing may still arrive; the rest is left out."""
+    return f"{what} {reason}: " + (
+        "the document waits for it" if reason == "is missing" else "not copied"
+    )
+
+
 def _walk(
     folder: Path, files_dir: Path, relative: str, seen: set[Path]
 ) -> Iterator[tuple[str, Path | None]]:
     """What 1.x served under a folder route: (path inside the folder, resolved file or None
-    when it is a link that leaves files/). Dotfiles are skipped, as 1.x never served them."""
+    when 1.x would not serve it: a link that leaves files/, or one to nothing). Dotfiles are
+    skipped, as 1.x never served them."""
     try:
         children = sorted(folder.iterdir(), key=lambda p: p.name)
     except OSError:
@@ -217,23 +266,22 @@ def _plan_document(paths: ConfigPaths, route: v1.Route, doc_id: str, host: str) 
         served = _served_file(paths.files_dir, source)
         if served is not None:
             planned.copies.append(Copy(served, name))
-        elif source.is_symlink():
-            planned.notes.append(f"files/{route.file} is a link that leaves files/: not copied")
         else:
-            planned.notes.append(f"files/{route.file} is missing: the document waits for it")
+            reason = _why_not_served(paths.files_dir, source)
+            planned.notes.append(_note(f"files/{route.file}", reason))
     else:
         data["dir"] = FILES_DIR
         data["listing"] = route.listing
         folder = paths.files_dir / (route.dir or "")
         root = _served_dir(paths.files_dir, folder) if folder.is_dir() else None
         if root is None:
-            planned.notes.append(f"files/{route.dir}/ is missing: the document waits for it")
+            reason = _why_not_served(paths.files_dir, folder, "folder")
+            planned.notes.append(_note(f"files/{route.dir}/", reason))
         else:
             for name, served in _walk(folder, paths.files_dir, "", {root}):
                 if served is None:
-                    planned.notes.append(
-                        f"files/{route.dir}/{name} is a link that leaves files/: not copied"
-                    )
+                    reason = _why_not_served(paths.files_dir, folder / name)
+                    planned.notes.append(_note(f"files/{route.dir}/{name}", reason))
                 else:
                     planned.copies.append(Copy(served, f"{FILES_DIR}/{name}"))
     if route.filename is not None:
@@ -275,7 +323,7 @@ def _read_counters(paths: ConfigPaths) -> dict[str, int] | None:
 def make_plan(paths: ConfigPaths, main_host: str, overrides: list[str]) -> Plan:
     """Everything `--no-dry-run` would do, and every problem seen. Changes nothing."""
     old = _read_v1(paths)
-    _check_routes_folder(paths)
+    _check_folder(paths)
     hosts_by_path = _hosts(main_host, overrides, old.routes)
     ids = _ids(old.routes)
     hosts = list(dict.fromkeys([check_host_name(main_host), *hosts_by_path.values()]))
@@ -322,6 +370,14 @@ def make_plan(paths: ConfigPaths, main_host: str, overrides: list[str]) -> Plan:
             f"site/pages.yaml: written, with a list page for {main} titled {old.site.title!r}: "
             "the 1.x index page lives on there."
         )
+        # 1.x had no rule for its title; a list page has some
+        try:
+            Page.model_validate({"title": old.site.title})
+        except ValidationError as exc:
+            lines += [
+                f"  problem: site/pages.yaml will be broken: {problem}; fix it after migrating"
+                for problem in format_validation_errors(exc)
+            ]
     if paths.custom_css.exists():
         lines.append(
             "custom.css: it was written for the 1.x pages; it now also lands on the list "
@@ -353,25 +409,44 @@ def _write_new(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def _back_up(source: Path, backup: Path) -> None:
+    """A copy under the backup's name, which must be free: migrate never writes over one. The
+    file itself stays where it is until its replacement is renamed over it, so there is no
+    moment without it."""
+    with source.open("rb") as old, backup.open("xb") as new:
+        shutil.copyfileobj(old, new)
+
+
 def carry_out(plan: Plan, paths: ConfigPaths) -> None:
-    """The documents, then the counters, and config.yaml last."""
-    for planned in plan.documents:
-        folder = paths.routes_dir / planned.doc_id
-        folder.mkdir(parents=True)
-        for copy in planned.copies:
-            target = folder / copy.target
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # The bytes of what 1.x served, as a regular file: a link is never copied as a link
-            target.write_bytes(copy.source.read_bytes())
-        _write_new(
-            folder / ROUTE_FILE,
-            yaml.safe_dump(planned.route_yaml, sort_keys=False, allow_unicode=True),
-        )
-    if plan.pages_text is not None:
-        paths.site_dir.mkdir(exist_ok=True)
-        _write_new(paths.pages_file, plan.pages_text)
-    if plan.counters is not None:
-        paths.counters_file.replace(paths.state_dir / "counters.v1.json")
-        _write_new(paths.counters_file, json.dumps(plan.counters, sort_keys=True, indent=1))
-    paths.config_file.replace(paths.config_dir / "config.v1.yaml")
-    _write_new(paths.config_file, plan.config_text)
+    """The documents, then the counters, and config.yaml last. A step that fails raises
+    HalfDoneError; config.yaml is then still the 1.x file."""
+    step = "making routes/"
+    try:
+        for planned in plan.documents:
+            step = f"writing routes/{planned.doc_id}/"
+            folder = paths.routes_dir / planned.doc_id
+            folder.mkdir(parents=True)
+            for copy in planned.copies:
+                target = folder / copy.target
+                target.parent.mkdir(parents=True, exist_ok=True)
+                # The bytes of what 1.x served, as a regular file: a link is never copied as a
+                # link. In pieces: a document can be larger than the memory at hand
+                shutil.copyfile(copy.source, target)
+            _write_new(
+                folder / ROUTE_FILE,
+                yaml.safe_dump(planned.route_yaml, sort_keys=False, allow_unicode=True),
+            )
+        if plan.pages_text is not None:
+            step = "writing site/pages.yaml"
+            paths.site_dir.mkdir(exist_ok=True)
+            _write_new(paths.pages_file, plan.pages_text)
+        if plan.counters is not None:
+            step = "carrying the counters over in state/"
+            _back_up(paths.counters_file, paths.counters_backup)
+            _write_new(paths.counters_file, json.dumps(plan.counters, sort_keys=True, indent=1))
+        step = "replacing config.yaml"
+        _back_up(paths.config_file, paths.config_backup)
+        _write_new(paths.config_file, plan.config_text)
+    except OSError as exc:
+        where = f" ({exc.filename})" if exc.filename else ""
+        raise HalfDoneError(f"{step}: {exc.strerror or exc}{where}") from exc

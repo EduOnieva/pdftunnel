@@ -8,10 +8,12 @@ from pdftunnel.config.loader import (
     ConfigError,
     ConfigWatcher,
     SettledFile,
+    YamlError,
     dump_config,
     ensure_config_files,
     load_config,
     parse_config_text,
+    read_yaml,
 )
 from pdftunnel.config.schema import Config
 from pdftunnel.paths import ConfigPaths
@@ -54,6 +56,44 @@ def test_empty_text_is_an_empty_config():
 def test_invalid_yaml():
     with pytest.raises(ConfigError, match="not valid YAML"):
         parse_config_text("hosts: [")
+
+
+# What PyYAML cannot load without raising its own YAMLError, or loads into something no page
+# can send. Each was tried: uncaught, one such file stopped every other file from being read
+NOT_LOADABLE = [
+    "since: 2026-02-30",  # a day that does not exist: a plain ValueError
+    "since: 0000-01-01",
+    "since: 2026-01-01T00:00:00+99:00",
+    "big: " + "9" * 5000,  # more digits than Python turns into a number
+    "deep: " + "[" * 3000 + "]" * 3000,  # RecursionError
+    "deep: " + "{a: " * 3000 + "1" + "}" * 3000,
+    'half: "\\uD800"',  # half a character
+    '"\\uDCFF": 1',
+    'nested: [b, {c: "x\\uD800y"}]',
+]
+
+
+class TestReadYaml:
+    def test_what_loads(self):
+        assert read_yaml("a: 1\nb: [x, y]\n") == {"a": 1, "b": ["x", "y"]}
+        assert read_yaml("") is None
+        assert read_yaml('a: "caf\\u00e9 \\U0001F600"') == {"a": "caf\u00e9 \U0001f600"}  # whole
+
+    @pytest.mark.parametrize("text", ["a: [", *NOT_LOADABLE])
+    def test_every_way_to_fail_is_one_error(self, text):
+        with pytest.raises(YamlError) as info:
+            read_yaml(text)
+        assert str(info.value)
+
+    def test_a_list_inside_itself_is_looked_at_once(self):
+        data = read_yaml("a: &a [*a, text]")
+        assert data["a"][1] == "text" and data["a"][0] is data["a"]
+
+
+@pytest.mark.parametrize("text", NOT_LOADABLE)
+def test_text_that_yaml_cannot_load_is_a_config_error(text):
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        parse_config_text("hosts: [docs.example.com]\n" + text + "\n")
 
 
 def test_top_level_must_be_a_mapping():
@@ -234,6 +274,19 @@ class TestWatcher:
             assert watcher.poll()
         assert watcher.last_error is None
         assert "valid again" in caplog.text
+
+    @pytest.mark.parametrize("text", NOT_LOADABLE)
+    def test_an_edit_yaml_cannot_load_keeps_the_previous_config(self, tmp_path, caplog, text):
+        paths = ConfigPaths(tmp_path)
+        paths.config_file.write_text(VALID)
+        watcher = ConfigWatcher(paths, load_config(paths))
+        _write(paths.config_file, VALID + text + "\n")
+        with caplog.at_level(logging.ERROR):
+            assert not watcher.poll()
+            assert not watcher.poll()
+        assert len(watcher.config.hosts) == 2
+        assert watcher.last_error is not None and "not valid YAML" in watcher.last_error
+        assert caplog.text.count("not reloaded") == 1
 
     def test_deleted_file_is_an_empty_config(self, tmp_path):
         paths = ConfigPaths(tmp_path)

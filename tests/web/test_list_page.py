@@ -369,6 +369,8 @@ class TestPictures:
             "/_pdftunnel/site/missing.png",
             "/_pdftunnel/site/folder.png",
             "/_pdftunnel/site/escape.png",
+            "/_pdftunnel/site/to-pages.png",  # a link inside site/ that leads to pages.yaml
+            "/_pdftunnel/site/to-hidden.png",
             "/_pdftunnel/site/../config.yaml",
             "/_pdftunnel/site/%2e%2e/config.yaml",
             "/_pdftunnel/site/..%2Fconfig.yaml",
@@ -387,9 +389,27 @@ class TestPictures:
         outside = tmp_path / "outside.png"
         outside.write_bytes(PNG)
         paths.site_dir.joinpath("escape.png").symlink_to(outside)
+        paths.site_dir.joinpath("to-pages.png").symlink_to(paths.pages_file)
+        paths.site_dir.joinpath("to-hidden.png").symlink_to(paths.site_dir / ".hidden.png")
         response = await client.get(path)
         assert response.status_code == 404
         assert response.headers["cache-control"] == "no-store"
+
+    async def test_a_link_that_leads_to_pages_yaml_is_no_picture(self, client, site, paths, deps):
+        """It was served, as application/yaml: the page's settings under a picture's name."""
+        paths.site_dir.joinpath("logo.png").symlink_to(paths.pages_file)
+        reload(deps, paths, {HOST: {"title": "T", "logo": "logo.png"}})
+        assert "logo.png" not in (await client.get("/")).text  # left out of the page
+        assert (await client.get("/_pdftunnel/site/logo.png")).status_code == 404
+
+    async def test_a_picture_gone_between_the_check_and_the_answer(
+        self, client, site, paths, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "pdftunnel.web.pages.site_picture", lambda site_dir, name: site_dir / "vanished.png"
+        )
+        response = await client.get("/_pdftunnel/site/logo.png")
+        assert response.status_code == 404 and response.headers["cache-control"] == "no-store"
 
     async def test_a_link_inside_site_is_fine(self, client, site, paths):
         paths.site_dir.joinpath("real.png").write_bytes(PNG)

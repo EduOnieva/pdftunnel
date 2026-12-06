@@ -28,6 +28,25 @@ class TunnelMode(StrEnum):
     EXTERNAL = "external"  # a shared connector or a reverse proxy carries the requests in
 
 
+def _network(item: str) -> IPNetwork:
+    """One item of TRUSTED_PROXIES: an address, or a network under its own first address."""
+    problem = f"{item!r} is not an address or a network such as 172.30.0.0/24"
+    if "%" in item:
+        raise ValueError(problem)  # a zone (fe80::1%eth0) is free text after the %
+    try:
+        whole = ipaddress.ip_network(item, strict=False)
+        address = ipaddress.ip_interface(item).ip
+    except ValueError as exc:
+        raise ValueError(problem) from exc
+    if address != whole.network_address:
+        # Taken as the network, it would quietly trust every other address in it
+        raise ValueError(
+            f"{item!r} is one address inside a network: write {address} for that address, or "
+            f"{whole} for the whole network"
+        )
+    return whole
+
+
 class FileEnvSource(PydanticBaseSettingsSource):
     """Reads `FILE__<FIELD>` variables and substitutes the named file's contents."""
 
@@ -106,17 +125,7 @@ class EnvSettings(BaseSettings):
     def comma_separated(cls, value: Any) -> Any:
         if not isinstance(value, str):
             return value
-        networks: list[IPNetwork] = []
-        for item in (part.strip() for part in value.split(",")):
-            if not item:
-                continue
-            try:
-                networks.append(ipaddress.ip_network(item, strict=False))
-            except ValueError as exc:
-                raise ValueError(
-                    f"{item!r} is not an address or a network such as 172.30.0.0/24"
-                ) from exc
-        return tuple(networks)
+        return tuple(_network(item) for item in (part.strip() for part in value.split(",")) if item)
 
     @field_validator("client_ip_header")
     @classmethod

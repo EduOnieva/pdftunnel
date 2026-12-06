@@ -104,3 +104,15 @@ async def test_status_reports_config_error_and_missing_folder(client, deps, path
     assert body["config"]["error"].endswith("must be a host name")
     entry = next(d for d in body["documents"] if d["id"] == "nodir-n0d1")
     assert entry["exists"] is False and entry["files"] == 0 and entry["error"] is None
+
+
+async def test_a_file_gone_between_the_check_and_the_answer(client, deps, paths, monkeypatch):
+    deps.api_token = "t"
+    monkeypatch.setattr(
+        deps.source.routes, "file_for", lambda entry: paths.routes_dir / "vanished.pdf"
+    )
+    response = await client.get("/api/status", headers={"Authorization": "Bearer t"})
+    assert response.status_code == 200
+    document = next(d for d in response.json()["documents"] if d["id"] == "catalogue-k3f9")
+    assert document["exists"] is False and document["size"] is None
+    assert document["modified"] is None and document["error"] is None

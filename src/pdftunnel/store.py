@@ -12,10 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
 from pydantic import ValidationError
 
-from pdftunnel.config.loader import file_signature, format_validation_errors
+from pdftunnel.config.loader import YamlError, file_signature, format_validation_errors, read_yaml
 from pdftunnel.config.schema import ROUTE_FILE, Config, Document
 
 log = logging.getLogger(__name__)
@@ -80,8 +79,8 @@ def read_document(folder: Path) -> _Parsed:
         reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
         return f"cannot read {ROUTE_FILE}: {reason}"
     try:
-        data: Any = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        data: Any = read_yaml(text)
+    except YamlError as exc:
         return f"{ROUTE_FILE}: not valid YAML: {' '.join(str(exc).split())}"
     if data is None:
         return f"{ROUTE_FILE} is empty"

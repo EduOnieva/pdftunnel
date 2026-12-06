@@ -11,7 +11,7 @@ import httpx
 import jwt
 import pytest
 
-from pdftunnel.app import Application, LiveState
+from pdftunnel.app import Application, LiveState, reload_once
 from pdftunnel.config import EnvSettings, parse_config_text
 from pdftunnel.config.schema import AccessConfig, Config
 from pdftunnel.store import DocumentStore
@@ -73,6 +73,46 @@ class TestLiveState:
         )
         assert state.poll_documents()
         assert state.routes.match(HOST, "/new") is not None
+
+
+class TestReloadOnce:
+    """The reload never stops: an error nothing expected in one step is logged once, the other
+    steps still run, and the next check tries again."""
+
+    def test_a_failing_step_does_not_stop_the_others(self, caplog):
+        ran: list[str] = []
+
+        def boom() -> None:
+            raise RuntimeError("an odd file")
+
+        steps = (
+            ("config.yaml", lambda: ran.append("config")),
+            ("routes/", boom),
+            ("site/pages.yaml", lambda: ran.append("pages")),
+        )
+        failures: dict[str, str] = {}
+        with caplog.at_level(logging.ERROR):
+            reload_once(steps, failures)
+            reload_once(steps, failures)
+            reload_once(steps, failures)
+        assert ran == ["config", "pages"] * 3
+        assert caplog.text.count("Cannot reload routes/; what is in use stays") == 1  # said once
+        assert "RuntimeError: an odd file" in caplog.text  # with what it was
+        assert failures == {"routes/": "RuntimeError: an odd file"}
+
+    def test_another_error_is_said_again_and_a_good_check_forgets(self, caplog):
+        outcomes = iter([RuntimeError("one"), RuntimeError("two"), None, RuntimeError("two")])
+
+        def step() -> None:
+            error = next(outcomes)
+            if error is not None:
+                raise error
+
+        failures: dict[str, str] = {}
+        with caplog.at_level(logging.ERROR):
+            for _ in range(4):
+                reload_once((("routes/", step),), failures)
+        assert caplog.text.count("Cannot reload routes/") == 3
 
 
 async def _until(check: Callable[[], Awaitable[bool]], seconds: float = 5) -> None:
@@ -327,3 +367,99 @@ async def test_external_mode_says_the_token_is_not_used(paths, monkeypatch, capl
     async with asyncio.timeout(10):
         await task
     assert caplog.text.count("TUNNEL_TOKEN is not used") == 1
+
+
+async def test_one_bad_day_does_not_stop_the_reload(paths, monkeypatch, caplog):
+    """PyYAML raises a plain ValueError for a day that does not exist. Uncaught, it ended the
+    watcher without a line: nothing was reloaded after it, and the stop skipped the last save
+    of the counters."""
+    port = free_port()
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("TUNNEL_TOKEN", "x")
+    monkeypatch.setenv("WEB_PORT", str(port))
+    monkeypatch.setenv("RELOAD_SECONDS", "0.05")
+    monkeypatch.setenv("CLOUDFLARED_BIN", str(FAKES_BIN / "cloudflared"))
+    paths.config_file.write_text(f"hosts: [{HOST}]\n")
+    caplog.set_level(logging.INFO)
+    task = asyncio.create_task(Application(EnvSettings(), paths).run())
+    async with httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{port}", headers={"Host": HOST}
+    ) as client:
+
+        async def status_of(path: str) -> int:
+            try:
+                return (await client.get(path)).status_code
+            except httpx.ConnectError:
+                return 0
+
+        await _until(lambda: _is(status_of("/healthz"), 200), 10)
+        bad_day = "since: 2026-02-30\n"
+        write_document(
+            paths,
+            "dated-d4t3",
+            f"host: {HOST}\npath: /dated\nfile: a.pdf\n{bad_day}",
+            {"a.pdf": PDF},
+        )
+        await _until(lambda: _logged(caplog, "routes/dated-d4t3 is broken: route.yaml: not valid"))
+        # The watcher is still there: what comes later is seen
+        write_document(
+            paths, "later-l4t3", {"host": HOST, "path": "/later", "file": "a.pdf"}, {"a.pdf": PDF}
+        )
+        await _until(lambda: _is(status_of("/later"), 200))
+        paths.site_dir.mkdir()
+        paths.pages_file.write_text(f"{HOST}:\n  title: T\n  {bad_day}")
+        await _until(lambda: _logged(caplog, "site/pages.yaml: not valid YAML"))
+        paths.config_file.write_text(f"hosts: [{HOST}]\n{bad_day}")
+        _touch(paths.config_file)
+        await _until(lambda: _logged(caplog, "config.yaml not reloaded"))
+        folder = write_document(
+            paths, "last-l4s7", {"host": HOST, "path": "/last", "file": "a.pdf"}, {"a.pdf": PDF}
+        )
+        await _until(lambda: _is(status_of("/last"), 200))
+        assert folder.is_dir() and await status_of("/") == 200
+    os.kill(os.getpid(), signal.SIGTERM)
+    async with asyncio.timeout(10):
+        assert await task == 0
+    assert "Stopped" in caplog.text and "Cannot reload" not in caplog.text
+    assert not any(record.exc_info for record in caplog.records)  # no traceback anywhere
+    assert json.loads(paths.counters_file.read_text())["catalogue-k3f9"] >= 1
+
+
+async def test_a_task_that_ended_on_an_error_does_not_take_the_last_save_with_it(
+    paths, monkeypatch, caplog
+):
+    def dies(steps, failures):
+        raise RuntimeError("the watcher died")
+
+    monkeypatch.setattr("pdftunnel.app.reload_once", dies)
+    port = free_port()
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("TUNNEL_TOKEN", "x")
+    monkeypatch.setenv("WEB_PORT", str(port))
+    monkeypatch.setenv("RELOAD_SECONDS", "0.05")
+    monkeypatch.setenv("CLOUDFLARED_BIN", str(FAKES_BIN / "cloudflared"))
+    paths.config_file.write_text(f"hosts: [{HOST}]\n")
+    caplog.set_level(logging.INFO)
+    task = asyncio.create_task(Application(EnvSettings(), paths).run())
+    async with httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{port}", headers={"Host": HOST}
+    ) as client:
+
+        async def healthy() -> bool:
+            try:
+                return (await client.get("/healthz")).status_code == 200
+            except httpx.ConnectError:
+                return False
+
+        await _until(healthy, 10)
+        assert (await client.get("/")).status_code == 200  # one open to save
+        await asyncio.sleep(0.2)  # the watcher has had its first check, and is gone
+    os.kill(os.getpid(), signal.SIGTERM)
+    async with asyncio.timeout(10):
+        assert await task == 0
+    assert (
+        "The config-watch task had ended on an error: RuntimeError('the watcher died')"
+        in caplog.text
+    )
+    assert "Stopped" in caplog.text
+    assert json.loads(paths.counters_file.read_text()) == {"catalogue-k3f9": 1}

@@ -3,8 +3,10 @@
 The rules that keep the folders private: a request only ever reaches a file a switched-on
 document names, under the host name that document belongs to; every candidate is resolved
 (symlinks followed) and must still lie inside that document's own folder; dotfiles are
-invisible, and only regular files are served. The host name only chooses among documents; it
-never becomes part of a path. The pictures of a list page follow the same rules inside `site/`.
+invisible, and only regular files are served. The rules about names hold for the resolved file
+as well, so a link made by hand never leads to a dotfile or to a document's `route.yaml`. The
+host name only chooses among documents; it never becomes part of a path. The pictures of a list
+page follow the same rules inside `site/`.
 """
 
 from collections.abc import Iterable
@@ -12,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pdftunnel.config.pages import is_picture_name
-from pdftunnel.config.schema import Document
+from pdftunnel.config.schema import ROUTE_FILE, Document
 from pdftunnel.store import Entry
 
 
@@ -62,27 +64,57 @@ def _safe_segments(rest: str) -> list[str] | None:
     return segments
 
 
+def _whole_characters(name: str) -> bool:
+    """Whether a name on disk is valid UTF-8. One that is not reads as half characters: no
+    address leads to it, and no page or header can carry it."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _visible_inside(root: Path, resolved: Path) -> bool:
+    """Whether `resolved` lies strictly inside `root`, on a way without a dot name.
+
+    Both are resolved already, so this is about what is really there, not about the name that
+    was asked: a link made by hand is followed, and the rules about names hold for what it
+    leads to. A link to a dotfile serves nothing.
+    """
+    if resolved == root or not resolved.is_relative_to(root):
+        return False
+    return all(
+        not part.startswith(".") and _whole_characters(part)
+        for part in resolved.relative_to(root).parts
+    )
+
+
 def _resolve_inside(root: Path, candidate: Path) -> Path | None:
-    """`candidate` resolved, if it is a regular file inside `root` (already resolved)."""
+    """`candidate` resolved, if it is a regular file inside `root` (already resolved) that the
+    rules about names allow."""
     try:
         resolved = candidate.resolve(strict=True)
     except (OSError, RuntimeError):
         return None
-    if not resolved.is_relative_to(root) or not resolved.is_file():
+    if not _visible_inside(root, resolved) or not resolved.is_file():
         return None
     return resolved
 
 
 def site_picture(site_dir: Path, name: str) -> Path | None:
     """A picture of `site/` for a list page: one plain picture name, a regular file whose
-    resolved path stays inside `site/`. So `pages.yaml` and dotfiles are never served."""
+    resolved path stays inside `site/`. So `pages.yaml` and dotfiles are never served, and a
+    link is followed only to another picture: never to `pages.yaml`."""
     if "\x00" in name or not is_picture_name(name):
         return None
     try:
         root = site_dir.resolve(strict=True)
     except (OSError, RuntimeError):
         return None
-    return _resolve_inside(root, root / name)
+    path = _resolve_inside(root, root / name)
+    if path is None or not is_picture_name(path.name):
+        return None
+    return path
 
 
 class RouteTable:
@@ -115,7 +147,8 @@ class RouteTable:
         return root if root == expected and root.is_dir() else None
 
     def _dir_root(self, entry: Entry) -> Path | None:
-        """A folder document's folder of files, resolved, if it lies inside the document."""
+        """A folder document's folder of files, resolved, if it lies inside the document: never
+        the document's own folder (`files -> .`), where its route.yaml is."""
         document_root = self._document_root(entry)
         if document_root is None or entry.document is None or entry.document.dir is None:
             return None
@@ -123,7 +156,7 @@ class RouteTable:
             root = (document_root / entry.document.dir).resolve(strict=True)
         except (OSError, RuntimeError):
             return None
-        if not root.is_relative_to(document_root) or not root.is_dir():
+        if not _visible_inside(document_root, root) or not root.is_dir():
             return None
         return root
 
@@ -168,15 +201,19 @@ class RouteTable:
         document_root = self._document_root(entry)
         if document_root is None or entry.document is None or entry.document.file is None:
             return None
-        return _resolve_inside(document_root, document_root / entry.document.file)
+        path = _resolve_inside(document_root, document_root / entry.document.file)
+        # The settings file is not a document's file, under any name that leads to it
+        if path is None or path == document_root / ROUTE_FILE:
+            return None
+        return path
 
     def folder_for(self, entry: Entry) -> Path | None:
         """A folder document's folder of files, or None when it is missing."""
         return self._dir_root(entry)
 
     def listing(self, directory: Path) -> list[Path]:
-        """The files a listing shows: regular files, no dotfiles, sorted by name. `directory`
-        is a resolved folder from a ListingMatch or `folder_for`."""
+        """The files a listing shows: what an address would reach. Regular files, no dotfiles,
+        sorted by name. `directory` is a resolved folder from a ListingMatch or `folder_for`."""
         try:
             entries = sorted(directory.iterdir(), key=lambda p: p.name.lower())
         except OSError:
@@ -184,5 +221,7 @@ class RouteTable:
         return [
             p
             for p in entries
-            if not p.name.startswith(".") and _resolve_inside(directory, p) is not None
+            if not p.name.startswith(".")
+            and _whole_characters(p.name)
+            and _resolve_inside(directory, p) is not None
         ]

@@ -46,15 +46,6 @@ def human_size(size: int) -> str:
     return f"{value:.1f} GB"  # pragma: no cover - the loop returns at GB
 
 
-def _entry(label: str, href: str, path: Path) -> dict[str, Any]:
-    entry: dict[str, Any] = {"label": label, "href": href}
-    if path.is_file():
-        stat = path.stat()
-        entry["size"] = human_size(stat.st_size)
-        entry["modified"] = datetime.fromtimestamp(stat.st_mtime, UTC).strftime("%Y-%m-%d")
-    return entry
-
-
 def render(template: str, deps: WebDeps, cache: str, **context: Any) -> HTMLResponse:
     language = deps.source.config.site.language
     html = _env.get_template(template).render(
@@ -75,19 +66,29 @@ def render(template: str, deps: WebDeps, cache: str, **context: Any) -> HTMLResp
     )
 
 
+# What may stay as it is in an address on a page; everything else is percent-encoded, so a
+# space or an accent never breaks the link, and a % or a ? in a file's name stays that file
+_ADDRESS_SAFE = "/!$&'()*+,;=:@-._~"
+
+
 def listing_page(deps: WebDeps, document: Document, directory: Path) -> HTMLResponse:
-    entries = [
-        _entry(file.name, f"{document.path}{file.name}", file)
-        for file in deps.source.routes.listing(directory)
-    ]
+    entries: list[dict[str, str]] = []
+    for file in deps.source.routes.listing(directory):
+        try:
+            stat = file.stat()
+        except OSError:
+            continue  # gone since it was listed
+        entries.append(
+            {
+                "label": file.name,
+                "href": quote(f"{document.path}{file.name}", safe=_ADDRESS_SAFE),
+                "size": human_size(stat.st_size),
+                "modified": datetime.fromtimestamp(stat.st_mtime, UTC).strftime("%Y-%m-%d"),
+            }
+        )
     return render(
         "listing.html", deps, page_cache_control(document), title=document.label, entries=entries
     )
-
-
-# What may stay as it is in an address on a page; everything else is percent-encoded, so a
-# space or an accent never breaks the link
-_ADDRESS_SAFE = "/!$&'()*+,;=:@-._~"
 
 
 def card_entries(documents: Documents, routes: RouteTable, host: str, page: Page) -> list[Entry]:
@@ -213,8 +214,8 @@ def router(deps: WebDeps) -> APIRouter:
             return not_found()
         try:
             return picture_response(path, request, deps.source.config.cache.max_age)
-        except FileNotFoundError:
-            return not_found()  # removed between the check and the answer
+        except OSError:
+            return not_found()  # gone between the check and the answer
 
     @api.api_route(f"{ASSET_PREFIX}/custom.css", methods=["GET", "HEAD"], include_in_schema=False)
     async def custom_css(request: Request) -> Response:
@@ -222,7 +223,7 @@ def router(deps: WebDeps) -> APIRouter:
             return not_found()
         try:
             return stylesheet_response(Path(deps.custom_css), request)
-        except FileNotFoundError:
-            return not_found()  # removed between the check and the answer
+        except OSError:
+            return not_found()  # gone between the check and the answer
 
     return api

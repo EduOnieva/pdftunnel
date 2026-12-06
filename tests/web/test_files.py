@@ -1,8 +1,12 @@
 import logging
+from collections.abc import MutableMapping
+from typing import Any
+from urllib.parse import quote
 
 import pytest
 
-from tests.conftest import OTHER, PDF
+from pdftunnel.web import create_app
+from tests.conftest import OTHER, PDF, write_document
 from tests.fakes.access import FakeKeys
 
 
@@ -151,6 +155,95 @@ async def test_not_found(client, path):
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "/docs/a%09.pdf",  # Starlette's rebuilt path drops a tab,
+        "/docs/a.pdf%0A",  # a line break
+        "/docs/a%0D.pdf",  # and a carriage return
+        "/do%09cs/a.pdf",
+        "/down%0Aload",
+        "/secret-k7f3%09q9x2",
+        "/%0A",
+        "/docs/%0D",
+    ],
+)
+async def test_an_address_has_one_spelling(client, deps, path):
+    """The address is matched as the server decoded it, once. Matched in Starlette's rebuilt
+    form, a tab, a carriage return or a line break at the end answered with the document. (A
+    line break in the middle never reaches the matching: the router refuses it first, and the
+    answer is the same.)"""
+    response = await client.get(path)
+    assert response.status_code == 404 and response.text == "Not found\n"
+    assert response.headers["cache-control"] == "no-store"
+    assert deps.counters.snapshot() == {}
+
+
+@pytest.mark.parametrize("path", ["http://other.example/x", "*", "", "/a\nb", "/docs/a\n.pdf"])
+async def test_what_no_route_takes_is_the_same_not_found(deps, path):
+    """A request target that is not a path, or a path with a line break in the middle: the
+    router has no route for them. FastAPI's own answer is JSON, which a visitor would get
+    nowhere else."""
+    sent: list[MutableMapping[str, Any]] = []
+
+    async def receive() -> MutableMapping[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        sent.append(message)
+
+    scope: MutableMapping[str, Any] = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"docs.example.com")],
+        "client": ("127.0.0.1", 5000),
+        "server": ("127.0.0.1", 8080),
+    }
+    await create_app(deps)(scope, receive, send)
+    headers = dict(sent[0]["headers"])
+    assert sent[0]["status"] == 404
+    assert b"".join(message.get("body", b"") for message in sent[1:]) == b"Not found\n"
+    assert headers[b"content-type"] == b"text/plain; charset=utf-8"
+    assert headers[b"cache-control"] == b"no-store"
+    assert headers[b"x-content-type-options"] == b"nosniff"
+
+
+@pytest.mark.parametrize(
+    "name", ["q?x.pdf", "h#x.pdf", "back\\slash.pdf", "p%41.pdf", "a b.pdf", "tab\there.pdf"]
+)
+async def test_a_file_with_an_odd_name_answers_under_its_own_address(client, paths, name):
+    """In the rebuilt form ? and # came back encoded, so these two were never found."""
+    files = paths.routes_dir / "docs-d0c5" / "files"
+    (files / name).write_bytes(b"this one")
+    (files / "pA.pdf").write_bytes(b"another file")
+    response = await client.get("/docs/" + quote(name, safe=""))
+    assert response.status_code == 200 and response.content == b"this one"
+
+
+async def test_a_file_that_goes_away_between_the_match_and_the_answer(client, deps, monkeypatch):
+    """The panel deletes and replaces files: this is a normal event, not an error."""
+    real = deps.source.routes.match
+
+    def match_then_remove(host, url_path):
+        found = real(host, url_path)
+        if found is not None:
+            found.path.unlink()
+        return found
+
+    monkeypatch.setattr(deps.source.routes, "match", match_then_remove)
+    response = await client.get("/download")
+    assert response.status_code == 404 and response.text == "Not found\n"
+    assert response.headers["cache-control"] == "no-store"
+    assert deps.counters.snapshot() == {}  # not an open
+
+
+@pytest.mark.parametrize(
     "host", ["nope.example.com", "example.com", "docs.example.com.evil.example", "127.0.0.1"]
 )
 async def test_wrong_host(client, host):
@@ -219,6 +312,38 @@ async def test_access_document_with_bad_token(client, caplog):
     response = await client.get("/private", headers={"Cf-Access-Jwt-Assertion": FakeKeys().token()})
     assert response.status_code == 403
     assert "refused" in caplog.text
+
+
+async def test_access_log_lines_name_the_request_as_the_access_log_does(
+    client, paths, deps, keys, caplog
+):
+    """`<host><path>` escaped, the host in lower case: an address cannot write a false line
+    into the log. A file's name on disk may hold a carriage return and end in a line break;
+    the request's path, decoded, then holds them too."""
+    write_document(
+        paths,
+        "lines-l1n3",
+        "host: docs.example.com\npath: /locked/\ndir: files\naccess: true\n",
+        {"files/p\r.pdf\n": PDF},
+    )
+    deps.source.reconfigure()
+    address = "/locked/p%0D.pdf%0A"
+    upper = {"Host": "Docs.Example.COM"}
+    with caplog.at_level(logging.DEBUG, logger="pdftunnel.web.app"):
+        refused = await client.get(address, headers=upper)
+        opened = await client.get(
+            address, headers={**upper, "Cf-Access-Jwt-Assertion": keys.token()}
+        )
+        deps.source.verifier = None
+        unconfigured = await client.get(address, headers=upper)
+    assert (refused.status_code, opened.status_code, unconfigured.status_code) == (403, 200, 403)
+    lines = [r.getMessage() for r in caplog.records if r.name == "pdftunnel.web.app"]
+    assert len(lines) == 3
+    assert all("\n" not in line and "\r" not in line for line in lines)
+    named = "docs.example.com/locked/p%0D.pdf%0A"
+    assert lines[0].startswith(f"{named} refused: ")
+    assert lines[1].startswith(f"{named} opened by ")
+    assert lines[2] == f"{named} needs Cloudflare Access but access: is not configured"
 
 
 async def test_access_document_with_valid_token(client, keys):

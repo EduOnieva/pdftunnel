@@ -21,8 +21,9 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
 - The counters count by document id.
 - `check-config`, `list` and `print-config` only read: they no longer create folders or write
   the example `config.yaml`. Only `run` does.
-- The image has no `VOLUME` line any more: a forgotten mount fails on the read-only root instead
-  of being written into an unnamed volume.
+- The image has no `VOLUME` line any more: a forgotten mount shows on the read-only root (`run`
+  warns that it cannot create `state/` and keeps the counters in memory) instead of being
+  written into an unnamed volume.
 
 ### Added
 - `pdftunnel migrate --host <name> [--route PATH=HOST ...] [--no-dry-run]` turns a 1.x folder
@@ -30,11 +31,13 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   served into one folder per document (never a link, never a dotfile, never what a link outside
   `files/` points to), carries the counters over to the new ids, turns the 1.x index page into
   a list page, and keeps `config.v1.yaml` and `state/counters.v1.json` for the way back.
-  `files/` is left as it is.
+  `files/` is left as it is. It never writes over a backup that is already there, and a
+  failure half-way leaves the 1.x `config.yaml` in place and says what to remove.
 - `route.yaml` settings: `title`, `description`, `video`, `enabled`, `created`, `updated`.
-- A broken document (no `route.yaml`, a rule broken, a host name not in `hosts:`, `access: true`
-  without the `access:` settings, an address another switched-on document already has) is
-  reported once and left out; every other document keeps working.
+- A broken document (no `route.yaml`, one that cannot be read as YAML, a rule broken, a host
+  name not in `hosts:`, `access: true` without the `access:` settings, an address another
+  switched-on document already has) is reported once and left out; every other document keeps
+  working.
 - A list page per host name, at `/` when no document lives there: a title, a line of text,
   links to the owner's social networks, and one card per listed document. Its texts, colours
   (light, dark or following the device) and links come from `site/pages.yaml`; its pictures
@@ -53,7 +56,9 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   Cloudflare's keys for a document with `access: true`.
 - `TRUSTED_PROXIES` (addresses or networks, separated by commas) and `CLIENT_IP_HEADER`
   (default `x-forwarded-for`): the visitor's address in the logs comes from that header, its
-  last value, only when the request comes from a trusted proxy.
+  last value, only when the request comes from a trusted proxy. A network is written under its
+  own first address (`172.30.0.0/24`): `172.30.0.7/24` is refused, since it would trust the
+  whole network.
 - `site.language` (`en` or `es`) for the folder listings, and the `panel:` settings that the
   panel will read.
 
@@ -67,9 +72,31 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   `/healthz` and `/api/status` included.
 - `pdftunnel token` makes 22 characters by default.
 - The access log line names the host: `<address> <method> <host><path> <status> <bytes>B
-  <time>ms`. It shows the path as it came, percent-encoded, so an address cannot write a line
-  break into the log.
+  <time>ms`. It shows the host name in lower case and the path as it came, percent-encoded, so
+  an address cannot write a line break into the log. The other log lines that name a request
+  write it the same way.
+- A header is believed for the visitor's address only when its value is an address. In 1.x
+  whatever `Cf-Connecting-Ip` held went into the log.
 - `/api/status` has `tunnel.mode` (`builtin` or `external`).
+- A document's address holds no control character. 1.x said so and only refused NUL; a tab or a
+  line break in a `path` is now a broken document.
+- An address that no part of the application takes gets the same plain "Not found" as every
+  other one; in 1.x a request target that was not a path got FastAPI's JSON answer.
+
+### Fixed
+- An address answers under one spelling. In 1.x an encoded tab, carriage return or line break
+  in the path was dropped before the address was matched, so `/a%09.pdf` also answered with
+  `/a.pdf`; and a file with `?` or `#` in its name, in a folder route, was never found.
+- The links of a folder listing are percent-encoded: the link of a file called `p%41.pdf` no
+  longer opens `pA.pdf`.
+- A symbolic link to a dotfile is no longer served or listed: the rules about names also hold
+  for the file a link leads to.
+- A file that is removed while it is being asked for answers "not found", not an error.
+- A `config.yaml` with a day that does not exist, written without quotes (`2026-02-30`), or
+  with very deep nesting is a broken file like any other. In 1.x it ended `run` and
+  `check-config` with a traceback, and an edit like that stopped the hot reload for good.
+- The hot reload goes on after an error that nothing expected, and the counters are saved at
+  the stop whatever happened before.
 
 ## 1.1 - 2026-11-03
 

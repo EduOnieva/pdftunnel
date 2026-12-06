@@ -60,6 +60,16 @@ class ConfigPaths:
         """The published files of a 1.x folder. Only `migrate` reads it."""
         return self.config_dir / "files"
 
+    @property
+    def config_backup(self) -> Path:
+        """The 1.x `config.yaml`, as `migrate` keeps it for the way back."""
+        return self.config_dir / "config.v1.yaml"
+
+    @property
+    def counters_backup(self) -> Path:
+        """The 1.x counters, as `migrate` keeps them for the way back."""
+        return self.state_dir / "counters.v1.json"
+
     def ensure(self, *folders: Path) -> list[str]:
         """Create the folders a command owns. Returns the problems met instead of raising: a
         read-only `/config` still serves files, it only loses the counters."""

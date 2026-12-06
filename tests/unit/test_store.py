@@ -8,6 +8,7 @@ from pdftunnel.store import ID_PATTERN, Documents, DocumentStore, read_document
 from tests.conftest import HOST, OTHER, PDF, get_entry, write_document
 
 CONFIG = Config(hosts=[HOST, OTHER], access=AccessConfig(team_domain="t", audience="aud"))
+GOOD = f"host: {HOST}\npath: /good\nfile: a.pdf\n"
 
 
 def resolve(paths, config: Config = CONFIG) -> Documents:
@@ -101,9 +102,23 @@ def test_folder_without_route_yaml_is_broken(paths):
         ("", "route.yaml is empty"),
         ("- a\n- b\n", "route.yaml: the top level must be a mapping"),
         (f"host: {HOST}\npath: nope\nfile: a.pdf\n", "path: must start with /"),
+        (
+            f'host: {HOST}\npath: "/a\\nb"\nfile: a.pdf\n',
+            "path: must not contain ?, # or control characters",
+        ),
         (f"host: {HOST}\npath: /a\n", "needs exactly one of file: or dir:"),
         (f"host: {HOST}\npath: /a\nfile: a.pdf\nflie: x\n", "flie: Extra inputs"),
         ("path: /a\nfile: a.pdf\n", "host: Field required"),
+        # What PyYAML raises no YAMLError for. Each one, uncaught, ended the reading of every
+        # document: a day that does not exist, very deep nesting, half a character
+        (GOOD + "created: 2026-02-30\n", "route.yaml: not valid YAML: day is out of range"),
+        (GOOD + "created: 0000-01-01\n", "route.yaml: not valid YAML: year 0 is out of range"),
+        (GOOD + "title: " + "[" * 3000 + "]" * 3000 + "\n", "route.yaml: not valid YAML:"),
+        (GOOD + 'title: "x\\uD800"\n', "route.yaml: not valid YAML: a text holds half a"),
+        (GOOD + 'path: "/a\\uDCFF"\n', "route.yaml: not valid YAML: a text holds half a"),
+        # It loads, and then cannot be brought to UTC
+        (GOOD + "created: 0001-01-01T00:00:00+23:00\n", "created: is outside the calendar"),
+        (GOOD + 'updated: "9999-12-31T23:59:59-23:00"\n', "updated: is outside the calendar"),
     ],
 )
 def test_broken_route_yaml(paths, text, problem):
@@ -288,6 +303,29 @@ def test_report_once_and_when_the_problem_changes(paths, caplog):
     assert len(lines) == 3
     assert "not valid YAML" in lines[0] and "must start with /" in lines[1]
     assert lines[2] == "routes/broken-b4d1 works again"
+
+
+def test_a_file_yaml_cannot_load_breaks_one_document_and_the_scan_goes_on(paths):
+    store = DocumentStore(paths.routes_dir)
+    store.scan()
+    write_document(paths, "dated-d4t3", GOOD + "created: 2026-02-30\n")
+    assert store.scan()
+    write_document(
+        paths, "later-l4t3", {"host": HOST, "path": "/later", "file": "a.pdf"}, {"a.pdf": PDF}
+    )
+    assert store.scan()  # the scan still works: what comes later is seen
+    documents = store.resolve(CONFIG)
+    assert get_entry(documents, "dated-d4t3").broken
+    assert get_entry(documents, "later-l4t3").served
+    assert get_entry(documents, "catalogue-k3f9").served
+
+
+def test_a_day_alone_with_and_without_quotes(paths):
+    write_document(paths, "dated-d4y1", GOOD + 'created: 2026-12-03\nupdated: "2026-12-04"\n')
+    document = get_entry(resolve(paths), "dated-d4y1").document
+    assert document is not None and document.created is not None and document.updated is not None
+    assert document.created.isoformat() == "2026-12-03T00:00:00+00:00"
+    assert document.updated.isoformat() == "2026-12-04T00:00:00+00:00"
 
 
 def test_times_with_and_without_quotes(paths):

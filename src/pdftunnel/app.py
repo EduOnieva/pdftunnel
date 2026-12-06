@@ -2,9 +2,9 @@
 and the counters, started together and stopped in order."""
 
 import asyncio
-import contextlib
 import logging
 import signal
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +16,7 @@ from pdftunnel.config import Config, ConfigError, ConfigWatcher, EnvSettings, lo
 from pdftunnel.config.env import TunnelMode
 from pdftunnel.config.pages import Page, SitePages
 from pdftunnel.paths import ConfigPaths
-from pdftunnel.serve import Counters, RouteTable
+from pdftunnel.serve import Counters, RouteTable, site_picture
 from pdftunnel.store import Documents, DocumentStore
 from pdftunnel.tunnel import ExternalTunnel, TunnelSupervisor
 from pdftunnel.web import create_app
@@ -29,6 +29,26 @@ COUNTERS_FLUSH_SECONDS = 60.0
 
 class WebStartError(Exception):
     """The web server could not start, usually a port in use."""
+
+
+Step = tuple[str, Callable[[], object]]
+
+
+def reload_once(steps: Sequence[Step], failures: dict[str, str]) -> None:
+    """One check of everything that is watched. The reload never stops: a step that fails in a
+    way nothing expected is logged once, the other steps still run, what is in use stays, and
+    the next check tries again. `failures` remembers what was said, from one check to the next.
+    """
+    for name, step in steps:
+        try:
+            step()
+        except Exception as exc:
+            problem = f"{type(exc).__name__}: {exc}"
+            if failures.get(name) != problem:
+                log.exception("Cannot reload %s; what is in use stays", name)
+            failures[name] = problem
+        else:
+            failures.pop(name, None)
 
 
 class LiveState:
@@ -44,7 +64,7 @@ class LiveState:
         self._documents = Documents()
         self._routes = RouteTable(paths.routes_dir, (), ())
         self._rebuild()
-        self._pages = SitePages(paths.pages_file, paths.site_dir)
+        self._pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
         self._pages.load(config)
 
     @staticmethod
@@ -204,13 +224,21 @@ class Application:
             self.paths.config_file,
         )
 
+        def poll_config() -> None:
+            watcher.poll()
+            live.set_error(watcher.last_error)
+
+        steps: tuple[Step, ...] = (
+            ("config.yaml", poll_config),
+            ("routes/", live.poll_documents),
+            ("site/pages.yaml", live.poll_pages),
+        )
+
         async def watch() -> None:
+            failures: dict[str, str] = {}
             while True:
                 await asyncio.sleep(env.reload_seconds)
-                watcher.poll()
-                live.set_error(watcher.last_error)
-                live.poll_documents()
-                live.poll_pages()
+                reload_once(steps, failures)
 
         async def flush() -> None:
             while True:
@@ -233,15 +261,19 @@ class Application:
         try:
             await self._serve(server)
         finally:
-            if supervisor is not None:
-                await supervisor.stop()
-            for task in tasks:
-                task.cancel()
-            for task in tasks:
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
-            counters.save()
-            log.info("Stopped")
+            try:
+                if supervisor is not None:
+                    await supervisor.stop()
+                for task in tasks:
+                    task.cancel()
+                # A task that had ended with an error must not take the last save with it
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for task, result in zip(tasks, results, strict=True):
+                    if isinstance(result, Exception):
+                        log.error("The %s task had ended on an error: %r", task.get_name(), result)
+            finally:
+                counters.save()
+                log.info("Stopped")
         return 0
 
     @staticmethod

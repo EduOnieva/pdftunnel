@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from pydantic import ValidationError
@@ -39,6 +39,19 @@ class TestNormaliseUrlPath:
     def test_rejects(self, raw):
         with pytest.raises(ValueError):
             normalise_url_path(raw, folder=False)
+
+    @pytest.mark.parametrize(
+        "raw", ["/a\tb", "/a\nb", "/a\rb", "/a\n", "/a\x7fb", "/a\x85b", "/\x1b[31mred"]
+    )
+    def test_no_control_character_at_all(self, raw):
+        """The message always said so; 1.x only looked for NUL. A path with a line break in
+        it could never be served, and nothing said so."""
+        with pytest.raises(ValueError, match="control characters"):
+            normalise_url_path(raw, folder=False)
+
+    @pytest.mark.parametrize("raw", ["/a b", "/café", "/a\\b", "/a%41", "/price list (2027)"])
+    def test_what_else_an_address_may_hold(self, raw):
+        assert normalise_url_path(raw, folder=False) == raw
 
 
 class TestHostName:
@@ -226,9 +239,25 @@ class TestDocument:
         assert doc(created=expected).created == expected
         assert doc(created=datetime(2026, 12, 3, 10, 12)).created == expected  # naive: UTC
         assert doc(created="2026-12-03T11:12:00+01:00").created == expected
-        for bad in ("yesterday", 12, datetime(2026, 12, 3).date()):
+        for bad in ("yesterday", 12, True, "2026-02-30"):
             with pytest.raises(ValidationError, match="must be a time"):
                 doc(created=bad)
+
+    def test_a_day_alone_is_that_day_at_midnight_utc(self):
+        """With or without quotes: YAML gives a date for the first and a text for the second."""
+        midnight = datetime(2026, 12, 3, tzinfo=UTC)
+        assert doc(created=date(2026, 12, 3)).created == midnight
+        assert doc(created="2026-12-03").created == midnight
+        assert doc(updated=date(2026, 12, 3)).updated == midnight
+
+    @pytest.mark.parametrize("edge", ["0001-01-01T00:00:00+23:00", "9999-12-31T23:59:59-23:00"])
+    def test_a_time_at_the_edge_of_the_calendar_is_a_problem_not_a_crash(self, edge):
+        """Brought to UTC it leaves the calendar. Python raises OverflowError for that, which
+        pydantic would let through: it would end the reading of every document."""
+        with pytest.raises(ValidationError, match="outside the calendar"):
+            doc(created=edge)
+        with pytest.raises(ValidationError, match="outside the calendar"):
+            doc(updated=datetime.fromisoformat(edge))
 
     def test_unknown_key_is_an_error(self):
         with pytest.raises(ValidationError, match="Extra inputs"):

@@ -45,16 +45,30 @@ def _header_values(scope: Scope, name: bytes) -> list[str]:
     return values
 
 
+def _address(value: str) -> str | None:
+    """A header's value as an address, or None when it is anything else. One with a zone
+    (fe80::1%eth0) is something else: what follows the % is free text, and it would go into
+    the logs as it came."""
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    if isinstance(address, ipaddress.IPv6Address) and address.scope_id is not None:
+        return None
+    return str(address)
+
+
 def client_ip(scope: Scope, rule: AddressRule) -> str:
     """The visitor's address, for the logs and the panel's sign-in limit. Nothing else uses it.
 
     A header is believed only from a trusted peer, and only its last value: the one the
-    trusted proxy wrote. Whatever else a visitor sends in it is theirs to invent."""
+    trusted proxy wrote. Whatever else a visitor sends in it is theirs to invent. A value that
+    is not an address is never believed: the socket peer stands in for it."""
     client = scope.get("client")
     peer = str(client[0]) if client else "-"
     if rule.cloudflare:
         values = _header_values(scope, b"cf-connecting-ip")
-        return values[0] if values else peer
+        return (_address(values[0]) if values else None) or peer
     try:
         peer_address = ipaddress.ip_address(peer)
     except ValueError:
@@ -62,12 +76,7 @@ def client_ip(scope: Scope, rule: AddressRule) -> str:
     if not any(peer_address in network for network in rule.trusted_proxies):
         return peer
     values = _header_values(scope, rule.header.encode("latin-1"))
-    if not values:
-        return peer
-    try:
-        return str(ipaddress.ip_address(values[-1]))
-    except ValueError:
-        return peer
+    return (_address(values[-1]) if values else None) or peer
 
 
 def _escaped(raw: bytes, keep: frozenset[int]) -> str:
@@ -76,19 +85,21 @@ def _escaped(raw: bytes, keep: frozenset[int]) -> str:
 
 
 _HOST_BYTES = frozenset(b"abcdefghijklmnopqrstuvwxyz0123456789.-:[]")
-# A path as it came over the wire is percent-encoded; anything else printable is kept
-_PATH_BYTES = frozenset(range(0x21, 0x7F))
+# A path as it came over the wire is percent-encoded; anything else printable is kept, but for
+# the backslash: a \x0a typed as four characters must not look like an escaped line break
+_PATH_BYTES = frozenset(range(0x21, 0x7F)) - {0x5C}
 
 
 def request_line(scope: Scope) -> str:
-    """`<host><path>` as the request carried them: the Host header and the raw path."""
+    """`<host><path>` as the request carried them: the Host header, in lower case as the
+    matching reads it, and the raw path. Every log line that names a request uses it."""
     host = b""
     for key, value in scope.get("headers", []):
         if key == b"host":
             host = value
             break
     raw_path = scope.get("raw_path") or scope.get("path", "").encode("utf-8")
-    return _escaped(host, _HOST_BYTES) + _escaped(raw_path, _PATH_BYTES)
+    return _escaped(host.lower(), _HOST_BYTES) + _escaped(raw_path, _PATH_BYTES)
 
 
 async def _plain(send: Send, status: int, text: str, extra: list[tuple[bytes, bytes]]) -> None:
@@ -147,7 +158,7 @@ class HeadersAndAccessLog:
         except Exception:
             if status:
                 raise  # the answer has begun; the server closes the connection
-            errors.exception("Unexpected error on %s %s", method, scope.get("path", ""))
+            errors.exception("Unexpected error on %s %s", method, request_line(scope))
             await _plain(send_wrapper, 500, "Internal server error\n", [])
         finally:
             path = scope.get("path", "")

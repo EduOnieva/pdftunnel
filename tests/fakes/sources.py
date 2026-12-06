@@ -8,7 +8,7 @@ from pdftunnel.access import AccessVerifier
 from pdftunnel.config.pages import Page, SitePages
 from pdftunnel.config.schema import Config
 from pdftunnel.paths import ConfigPaths
-from pdftunnel.serve import Counters, RouteTable
+from pdftunnel.serve import Counters, RouteTable, site_picture
 from pdftunnel.store import Documents, DocumentStore
 from pdftunnel.tunnel import TunnelState, TunnelStatus
 from pdftunnel.web.middleware import AddressRule
@@ -54,7 +54,7 @@ class FakeSource:
         store.scan()
         self.documents = store.resolve(self.config)
         self.routes = RouteTable(self.paths.routes_dir, self.config.hosts, self.documents.entries)
-        self.pages = SitePages(self.paths.pages_file, self.paths.site_dir)
+        self.pages = SitePages(self.paths.pages_file, self.paths.site_dir, site_picture)
         self.pages.load(self.config)
 
     def page(self, host: str) -> Page | None:

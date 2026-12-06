@@ -1,3 +1,4 @@
+import os
 import shutil
 
 import pytest
@@ -5,7 +6,7 @@ import pytest
 from pdftunnel.config.schema import AccessConfig, Config
 from pdftunnel.serve.routes import FileMatch, ListingMatch, RouteTable, request_host, site_picture
 from pdftunnel.store import DocumentStore
-from tests.conftest import HOST, OTHER, PDF, write_document
+from tests.conftest import HOST, OTHER, PDF, get_entry, write_document
 
 CONFIG = Config(hosts=[HOST, OTHER], access=AccessConfig(team_domain="t", audience="aud"))
 
@@ -14,6 +15,12 @@ def build(paths, config: Config = CONFIG) -> RouteTable:
     store = DocumentStore(paths.routes_dir)
     store.scan()
     return RouteTable(paths.routes_dir, config.hosts, store.resolve(config).entries)
+
+
+def entry_of(paths, doc_id: str):
+    store = DocumentStore(paths.routes_dir)
+    store.scan()
+    return get_entry(store.resolve(CONFIG), doc_id)
 
 
 @pytest.fixture
@@ -257,6 +264,101 @@ def test_file_for_and_folder_for(table, paths):
     assert table.folder_for(documents.get("catalogue-k3f9")) is None
 
 
+class TestTheFileThatIsReallySent:
+    """A link made by hand is followed, so the rules about names are checked again on what it
+    leads to. Only someone who writes into the folders can make such a link."""
+
+    def test_a_link_to_a_dotfile_in_a_folder_document(self, paths):
+        files = paths.routes_dir / "docs-d0c5" / "files"
+        (files / "x.txt").symlink_to(files / ".hidden")
+        table = build(paths)
+        assert table.match(HOST, "/docs/x.txt") is None
+        assert "x.txt" not in [p.name for p in table.listing(files.resolve())]
+
+    def test_a_link_into_a_dot_folder(self, paths):
+        files = paths.routes_dir / "docs-d0c5" / "files"
+        (files / ".git").mkdir()
+        (files / ".git" / "config").write_text("secret\n")
+        (files / "c.txt").symlink_to(files / ".git" / "config")
+        (files / "g").symlink_to(files / ".git")
+        table = build(paths)
+        assert table.match(HOST, "/docs/c.txt") is None
+        assert table.match(HOST, "/docs/g/config") is None
+        assert "c.txt" not in [p.name for p in table.listing(files.resolve())]
+
+    def test_file_linked_to_a_dotfile(self, paths):
+        folder = write_document(
+            paths,
+            "dotted-d0t1",
+            {"host": HOST, "path": "/dotted", "file": "now.pdf"},
+            {".old.pdf": PDF},
+        )
+        (folder / "now.pdf").symlink_to(folder / ".old.pdf")
+        table = build(paths)
+        assert table.match(HOST, "/dotted") is None
+        assert table.file_for(entry_of(paths, "dotted-d0t1")) is None
+
+    @pytest.mark.parametrize("chain", [False, True])
+    def test_file_linked_to_route_yaml(self, paths, chain):
+        folder = write_document(
+            paths, "settings-s3t1", {"host": HOST, "path": "/settings", "file": "doc.pdf"}
+        )
+        if chain:
+            (folder / "step.pdf").symlink_to("route.yaml")
+            (folder / "doc.pdf").symlink_to("step.pdf")
+        else:
+            (folder / "doc.pdf").symlink_to(folder / "route.yaml")
+        table = build(paths)
+        assert table.match(HOST, "/settings") is None
+        assert table.file_for(entry_of(paths, "settings-s3t1")) is None  # "file missing"
+
+    def test_a_file_called_route_yaml_among_a_folders_files_is_just_a_file(self, paths):
+        (paths.routes_dir / "docs-d0c5" / "files" / "route.yaml").write_text("x: 1\n")
+        assert isinstance(build(paths).match(HOST, "/docs/route.yaml"), FileMatch)
+
+    @pytest.mark.parametrize("target", [".", "../self-s3lf"])
+    def test_dir_linked_to_the_documents_own_folder(self, paths, target):
+        """It would publish route.yaml and everything else in the folder."""
+        folder = write_document(
+            paths,
+            "self-s3lf",
+            {"host": HOST, "path": "/self/", "dir": "files", "listing": True},
+            {"a.pdf": PDF},
+        )
+        (folder / "files").symlink_to(target)
+        table = build(paths)
+        for url in ("/self/", "/self/route.yaml", "/self/a.pdf"):
+            assert table.match(HOST, url) is None
+        assert table.folder_for(entry_of(paths, "self-s3lf")) is None  # "folder missing"
+
+    def test_dir_linked_to_a_dot_folder(self, paths):
+        folder = write_document(
+            paths,
+            "hidden-h1d3",
+            {"host": HOST, "path": "/h/", "dir": "files", "listing": True},
+            {".old/a.pdf": PDF},
+        )
+        (folder / "files").symlink_to(folder / ".old")
+        table = build(paths)
+        assert table.match(HOST, "/h/") is None and table.match(HOST, "/h/a.pdf") is None
+
+    def test_a_name_that_is_not_utf8(self, paths):
+        """No address leads to it and no page or header can carry it: it is not listed, and a
+        link to it serves nothing."""
+        files = paths.routes_dir / "docs-d0c5" / "files"
+        odd = os.fsdecode(b"bad\xff.pdf")
+        try:
+            (files / odd).write_bytes(PDF)
+        except OSError:
+            pytest.skip("this file system takes only UTF-8 names")
+        (files / "ok.pdf").symlink_to(files / odd)
+        (files / os.fsdecode(b"link\xff.pdf")).symlink_to(files / "a.pdf")
+        table = build(paths)
+        assert [p.name for p in table.listing(files.resolve())] == ["a.pdf", "alias.pdf", "b.txt"]
+        assert table.match(HOST, "/docs/ok.pdf") is None
+        assert table.match(HOST, f"/docs/{odd}") is None
+
+
 class TestSitePicture:
     @pytest.fixture
     def site(self, paths, tmp_path):
@@ -270,11 +372,29 @@ class TestSitePicture:
         (site / "escape.png").symlink_to(tmp_path / "outside.png")
         (site / "alias.png").symlink_to(site / "logo.png")
         (site / "to-route.png").symlink_to(paths.routes_dir / "catalogue-k3f9" / "catalogue.pdf")
+        # Links that stay inside site/: what they lead to must be a picture by its own name
+        (site / "to-pages.png").symlink_to(site / "pages.yaml")
+        (site / "to-hidden.png").symlink_to(site / ".hidden.png")
+        (site / "notes.txt").write_text("notes")
+        (site / "to-notes.png").symlink_to(site / "notes.txt")
+        (site / ".cache").mkdir()
+        (site / ".cache" / "c.png").write_bytes(b"png")
+        (site / "to-dot-folder.png").symlink_to(site / ".cache" / "c.png")
+        (site / "sub").mkdir()
+        (site / "sub" / "deep.png").write_bytes(b"png")
+        (site / "to-deep.png").symlink_to(site / "sub" / "deep.png")
+        (site / "icon.svg").write_bytes(b"<svg/>")
+        (site / "to-svg.png").symlink_to(site / "icon.svg")
         return site
 
     def test_a_picture(self, site):
         assert site_picture(site, "logo.png") == (site / "logo.png").resolve()
         assert site_picture(site, "alias.png") == (site / "logo.png").resolve()
+
+    def test_a_link_to_another_picture_is_followed(self, site):
+        assert site_picture(site, "to-deep.png") == (site / "sub" / "deep.png").resolve()
+        # The answer's type comes from the file that is sent: here an SVG, with its sandbox
+        assert site_picture(site, "to-svg.png") == (site / "icon.svg").resolve()
 
     @pytest.mark.parametrize(
         "name",
@@ -284,6 +404,10 @@ class TestSitePicture:
             "folder.png",
             "escape.png",
             "to-route.png",
+            "to-pages.png",  # a picture name that leads to pages.yaml
+            "to-hidden.png",
+            "to-notes.png",
+            "to-dot-folder.png",
             "missing.png",
             "../logo.png",
             "..",

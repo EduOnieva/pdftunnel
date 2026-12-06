@@ -6,7 +6,7 @@ that `config.yaml` lists. Nothing in a document's folder but the file it names i
 
 import re
 import unicodedata
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Self
@@ -45,7 +45,9 @@ def normalise_url_path(raw: str, *, folder: bool) -> str:
     slash exactly when it names a folder."""
     if not raw.startswith("/"):
         raise ValueError("must start with /")
-    if any(char in raw for char in "?#") or "\x00" in raw:
+    # Every control character, as the message says; 1.x only looked for NUL. A path with a line
+    # break in it could never be served: the router refuses such an address before the matching
+    if any(char in "?#" or unicodedata.category(char) == "Cc" for char in raw):
         raise ValueError("must not contain ?, # or control characters")
     segments = raw.strip("/").split("/") if raw.strip("/") else []
     for segment in segments:
@@ -125,9 +127,12 @@ def check_name_in_folder(raw: str) -> str:
 def _as_utc(value: Any) -> datetime | None:
     if value is None:
         return None
-    # YAML turns an unquoted time into a datetime and leaves a quoted one as text
+    # YAML turns an unquoted time into a datetime, a day alone into a date, and leaves a quoted
+    # one as text. A day alone is that day at 00:00, with or without quotes
     if isinstance(value, datetime):
         moment = value
+    elif isinstance(value, date):
+        moment = datetime(value.year, value.month, value.day, tzinfo=UTC)
     elif isinstance(value, str):
         try:
             moment = datetime.fromisoformat(value)
@@ -137,7 +142,12 @@ def _as_utc(value: Any) -> datetime | None:
         raise ValueError('must be a time such as "2026-12-03T10:12:00Z"')
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(UTC)
+    try:
+        return moment.astimezone(UTC)
+    except OverflowError as exc:
+        # The first or the last day of the calendar, with an offset that leaves it. Raised as
+        # it is, it would not be a broken document: it would end the reading of them all
+        raise ValueError("is outside the calendar once it is brought to UTC") from exc
 
 
 HostName = Annotated[str, AfterValidator(check_host_name)]

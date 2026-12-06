@@ -64,6 +64,47 @@ class ConfigError(Exception):
         self.problems = problems
 
 
+class YamlError(Exception):
+    """A text that cannot be read as YAML, whatever PyYAML raised for it."""
+
+
+def _whole_characters(data: Any) -> bool:
+    """Whether every text in what YAML loaded can be written as UTF-8. An escape such as
+    "\\uD800" loads as half a character, which no page, header or log line can carry."""
+    pending = [data]
+    seen: set[int] = set()  # YAML can hold a list inside itself
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
+        elif isinstance(item, dict | list | set) and id(item) not in seen:
+            seen.add(id(item))
+            pending.extend(item)
+            if isinstance(item, dict):
+                pending.extend(item.values())
+    return True
+
+
+def read_yaml(text: str) -> Any:
+    """`yaml.safe_load`, with every way it fails as one error.
+
+    Two of PyYAML's errors are not its own YAMLError: a plain ValueError for a day that does not
+    exist, written without quotes (`created: 2026-02-30`), and a RecursionError for very deep
+    nesting. Left alone, one such file would stop every other file from being read. And a text
+    with half a character in it loads, passes every rule and then fails each page that shows it.
+    """
+    try:
+        data = yaml.safe_load(text)
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
+        raise YamlError(str(exc) or type(exc).__name__) from exc
+    if not _whole_characters(data):
+        raise YamlError('a text holds half a character (an escape such as "\\uD800")')
+    return data
+
+
 def format_validation_errors(exc: ValidationError) -> list[str]:
     """`hosts[1]: must be a host name ...` instead of pydantic's multi-line report."""
     problems: list[str] = []
@@ -100,8 +141,8 @@ def ensure_config_files(paths: ConfigPaths) -> bool:
 
 def parse_config_text(text: str, source: str = "config.yaml") -> Config:
     try:
-        data: Any = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        data: Any = read_yaml(text)
+    except YamlError as exc:
         raise ConfigError([f"{source}: not valid YAML: {exc}"]) from exc
     if data is None:
         data = {}

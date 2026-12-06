@@ -7,15 +7,21 @@ last good pages stay. With no file, no host name has a list page.
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Self
 
-import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from pdftunnel.config.loader import SettledFile, format_validation_errors, without_empty_values
+from pdftunnel.config.loader import (
+    SettledFile,
+    YamlError,
+    format_validation_errors,
+    read_yaml,
+    without_empty_values,
+)
 from pdftunnel.config.schema import Config, Language, check_https_url, check_one_line
 
 log = logging.getLogger(__name__)
@@ -191,8 +197,8 @@ def read_pages_file(path: Path) -> tuple[dict[str, Any] | None, str | None]:
         reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
         return None, f"{SOURCE}: cannot read: {reason}"
     try:
-        data: Any = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        data: Any = read_yaml(text)
+    except YamlError as exc:
         return None, f"{SOURCE}: not valid YAML: {' '.join(str(exc).split())}"
     if data is None:
         return {}, None
@@ -220,12 +226,19 @@ def check_blocks(blocks: dict[Any, Any], config: Config) -> PagesResult:
     return PagesResult(pages, broken)
 
 
-def missing_pictures(pages: dict[str, Page], site_dir: Path) -> list[str]:
-    """One line per named picture that is not in site/. The page still works without it."""
+# Finds a named picture in a site/ folder, or nothing: `site_picture` of serve/routes.py, the
+# one check that the page, this report and `check-config` share. It comes in as a parameter
+# because that module reads the picture names from this one
+PictureFinder = Callable[[Path, str], Path | None]
+
+
+def missing_pictures(pages: dict[str, Page], site_dir: Path, find: PictureFinder) -> list[str]:
+    """One line per named picture that is not in site/. The page still works without it. A link
+    that leaves site/ is not there: the page would leave it out too."""
     lines: list[str] = []
     for host, page in pages.items():
         for place, name in page.pictures():
-            if not (site_dir / name).is_file():
+            if find(site_dir, name) is None:
                 lines.append(f"{SOURCE}: {host}: {place}: {name} is not in site/")
     return lines
 
@@ -234,9 +247,10 @@ class SitePages:
     """The list pages in use. A changed file is read once it has settled; a broken block keeps
     its host name's last good page, a broken file keeps every page."""
 
-    def __init__(self, pages_file: Path, site_dir: Path) -> None:
+    def __init__(self, pages_file: Path, site_dir: Path, find_picture: PictureFinder) -> None:
         self._path = pages_file
         self._site_dir = site_dir
+        self._find_picture = find_picture
         self._file = SettledFile(pages_file)
         self._blocks: dict[str, Any] = {}
         self._pages: dict[str, Page] = {}
@@ -255,7 +269,7 @@ class SitePages:
         lines = [self._file_problem] if self._file_problem else []
         for host in sorted(self._broken):
             lines += self._broken[host]
-        return lines + missing_pictures(self._pages, self._site_dir)
+        return lines + missing_pictures(self._pages, self._site_dir, self._find_picture)
 
     def load(self, config: Config) -> None:
         """At startup: read at once. A broken block or file means no page for it."""

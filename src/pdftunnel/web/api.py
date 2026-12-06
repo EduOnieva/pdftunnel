@@ -82,9 +82,12 @@ def _document(entry: Entry, deps: WebDeps, counts: dict[str, int]) -> dict[str, 
         item["files"] = len(routes.listing(folder)) if folder is not None else 0
     else:
         file = routes.file_for(entry)
-        item["exists"] = file is not None
-        if file is not None:
-            stat = file.stat()
+        try:
+            stat = file.stat() if file is not None else None
+        except OSError:
+            stat = None  # gone between the check and the answer
+        item["exists"] = stat is not None
+        if stat is not None:
             item["size"] = stat.st_size
             item["modified"] = _iso(stat.st_mtime)
     return item

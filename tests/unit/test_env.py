@@ -98,7 +98,7 @@ class TestTrustedProxies:
             ("172.30.0.2", ["172.30.0.2/32"]),
             ("172.30.0.0/24", ["172.30.0.0/24"]),
             ("172.30.0.2, 10.0.0.0/8 ,fd00::/8", ["172.30.0.2/32", "10.0.0.0/8", "fd00::/8"]),
-            ("172.30.0.7/24", ["172.30.0.0/24"]),
+            ("172.30.0.0/255.255.255.0", ["172.30.0.0/24"]),
             ("", []),
             (" , ", []),
         ],
@@ -106,6 +106,28 @@ class TestTrustedProxies:
     def test_plain_text_with_commas(self, monkeypatch, value, expected):
         monkeypatch.setenv("TRUSTED_PROXIES", value)
         assert [str(n) for n in EnvSettings().trusted_proxies] == expected
+
+    @pytest.mark.parametrize(
+        ("value", "address", "network"),
+        [
+            ("172.30.0.7/24", "172.30.0.7", "172.30.0.0/24"),
+            ("172.30.0.2, fd00::7/64", "fd00::7", "fd00::/64"),
+            ("1.2.3.4/0", "1.2.3.4", "0.0.0.0/0"),  # would trust everyone
+        ],
+    )
+    def test_an_address_inside_a_network_is_refused(self, monkeypatch, value, address, network):
+        """Taken as the network, it would quietly trust every other address in it."""
+        monkeypatch.setenv("TRUSTED_PROXIES", value)
+        with pytest.raises(ValidationError) as info:
+            EnvSettings()
+        message = str(info.value)
+        assert f"write {address} for that address, or {network} for the whole network" in message
+
+    @pytest.mark.parametrize("value", ["fe80::1%eth0", "fe80::%eth0/64", "fe80::1%a b"])
+    def test_a_zone_is_refused(self, monkeypatch, value):
+        monkeypatch.setenv("TRUSTED_PROXIES", value)
+        with pytest.raises(ValidationError, match="is not an address or a network"):
+            EnvSettings()
 
     def test_through_a_file(self, monkeypatch, tmp_path):
         secret = tmp_path / "proxies"

@@ -46,6 +46,13 @@ document listed-l1s7 "host: $LIST" "path: /listed-guide" "file: l.pdf" "title: T
 printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/listed-l1s7/l.pdf"
 document hidden-h1d3 "host: $LIST" "path: /hidden-guide" "file: h.pdf" "title: The hidden guide"
 printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/hidden-h1d3/h.pdf"
+# Things made by hand that must break one document only, or serve nothing: a day that does not
+# exist, a file that is a link to its own route.yaml, a picture name that leads to pages.yaml
+document dated-d4t3 "host: $HOST" "path: /dated" "file: d.pdf" "created: 2026-02-30"
+printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/dated-d4t3/d.pdf"
+document linked-l1nk "host: $HOST" "path: /linked" "file: doc.pdf"
+ln -s route.yaml "$CONFIG/routes/linked-l1nk/doc.pdf"
+ln -s pages.yaml "$CONFIG/site/link.png"
 chmod -R a+rwX "$CONFIG"
 # Every run as the caller's own user, the way the compose file's `user:` override does, so
 # what the container writes (state/) is owned by the caller and can be cleaned up
@@ -55,7 +62,12 @@ MOUNTS="-v $CONFIG/config.yaml:/config/config.yaml:ro -v $CONFIG/site:/config/si
 
 echo "== --version, check-config, token"
 docker run --rm $AS_ME "$IMAGE" --version
-docker run --rm $AS_ME $MOUNTS "$IMAGE" check-config
+CHECK="$(docker run --rm $AS_ME $MOUNTS "$IMAGE" check-config)"
+echo "$CHECK"
+grep -q 'dated-d4t3  \[broken: route.yaml: not valid YAML' <<<"$CHECK" \
+  || { echo "FAIL: a day that does not exist is not one broken document" >&2; exit 1; }
+grep -q 'linked-l1nk .*file missing' <<<"$CHECK" \
+  || { echo "FAIL: a file linked to route.yaml counts as there" >&2; exit 1; }
 docker run --rm $AS_ME "$IMAGE" token | grep -Eq '^[a-z0-9]{22}$'
 
 echo "== start"
@@ -72,6 +84,9 @@ for _ in $(seq 1 50); do
 done
 
 fail() { echo "FAIL: $*" >&2; docker logs "$NAME" >&2; exit 1; }
+# The whole log first, then the search. `docker logs | grep -q` ends grep at its first match;
+# docker then dies on the closed pipe, and with pipefail a line that is there reads as missing
+logged() { grep -q -- "$1" <<<"$(docker logs "$NAME" 2>&1)"; }
 get() { curl -s -H "Host: $HOST" "$@"; }
 code() { get --path-as-is -o /dev/null -w '%{http_code}' "$BASE$1"; }
 
@@ -91,12 +106,19 @@ echo "== an unlisted document asks search engines to stay away"
 get -D - -o /dev/null "$BASE/secret-k7f3q9x2" | grep -qi '^x-robots-tag: noindex' || fail "x-robots-tag"
 
 echo "== what must not be served"
-for path in /old.pdf /catalogue.pdf /route.yaml /catalogue-k3f9/catalogue.pdf /docs/../old.pdf /off /nope; do
+# The last five: a broken document, a link to route.yaml, two other spellings of an address
+# that exists (an encoded tab, an encoded line break), a link to pages.yaml
+for path in /old.pdf /catalogue.pdf /route.yaml /catalogue-k3f9/catalogue.pdf /docs/../old.pdf /off /nope \
+    /dated /linked /secret-k7f3%09q9x2 /docs/a.txt%0A /_pdftunnel/site/link.png; do
   status="$(code "$path")"
   [ "$status" = 404 ] || fail "$path returned $status"
 done
 status="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: nope.example.com' "$BASE/")"
 [ "$status" = 404 ] || fail "a host name that is not in hosts: returned $status"
+# What no route takes gets the same "Not found": a line break in the middle of an address, and
+# a request target that is not a path
+[ "$(get --path-as-is "$BASE/secret%0A-k7f3q9x2")" = "Not found" ] || fail "a line break in the middle of an address"
+[ "$(get --request-target 'http://other.example/x' "$BASE/")" = "Not found" ] || fail "a request target that is not a path"
 not_found="$(get -D - -o /dev/null "$BASE/nope")"
 grep -qi '^cache-control: no-store' <<<"$not_found" || fail "no Cache-Control on not found"
 status="$(get -o /dev/null -w '%{http_code}' -X POST "$BASE/")"
@@ -112,7 +134,7 @@ status="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $BARE" "$BASE/")"
 [ "$status" = 404 ] || fail "a host name without a block answered / with $status"
 [ "$(code /_pdftunnel/site/logo.png)" = 200 ] || fail "a picture of site/ is not served"
 [ "$(code /_pdftunnel/site/pages.yaml)" = 404 ] || fail "pages.yaml is served"
-docker logs "$NAME" 2>&1 | grep -q 'List pages: 1 working, 0 broken' || fail "no List pages line"
+logged 'List pages: 1 working, 0 broken' || fail "no List pages line"
 
 echo "== listing, health, status"
 get "$BASE/docs/" | grep -q 'href="/docs/a.txt"' || fail "listing"
@@ -123,21 +145,40 @@ grep -q '"state": *"\(down\|connecting\)"' <<<"$STATUS" || fail "tunnel state: $
 grep -q '"id": *"catalogue-k3f9"' <<<"$STATUS" || fail "documents in status"
 docker exec "$NAME" pdftunnel healthcheck && fail "healthcheck should fail" || true
 
+echo "== the log names the host in lower case"
+status="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: DOCS.Example.COM' "$BASE/docs/a.txt")"
+[ "$status" = 200 ] || fail "a Host header in upper case returned $status"
+logged ' GET docs.example.com/docs/a.txt 200 ' || fail "the host in the access log"
+logged ' GET docs.example.com/docs/a.txt%0A 404 ' || fail "the path in the access log"
+
+echo "== a day that does not exist stops nothing while running"
+document later-bad1 "host: $HOST" "path: /later-bad" "file: x.pdf" "updated: 2026-02-30"
+document later-l4t3 "host: $HOST" "path: /later" "file: x.pdf"
+printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/later-l4t3/x.pdf"
+chmod -R a+rX "$CONFIG/routes"
+for _ in $(seq 1 50); do
+  [ "$(code /later)" = 200 ] && break
+  sleep 0.2
+done
+[ "$(code /later)" = 200 ] || fail "a document added after a broken one is not served: the reload stopped"
+logged 'routes/later-bad1 is broken: route.yaml: not valid YAML' \
+  || fail "the broken document is not reported"
+
 echo "== restart loop is running"
 # cloudflared exits only after Cloudflare's API has rejected the bogus token, so give it time
 for _ in $(seq 1 60); do
-  docker logs "$NAME" 2>&1 | grep -q 'restarting in' && break
+  logged 'restarting in' && break
   sleep 0.5
 done
-docker logs "$NAME" 2>&1 | grep -q 'restarting in' || fail "no restart line in the log after 30s"
+logged 'restarting in' || fail "no restart line in the log after 30s"
 
 echo "== stop"
 docker stop -t 15 "$NAME" >/dev/null
 EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
 [ "$EXIT" = 0 ] || fail "exit code $EXIT"
-docker logs "$NAME" 2>&1 | grep -q 'Stopped' || fail "no Stopped line"
+logged 'Stopped' || fail "no Stopped line"
 grep -q '"catalogue-k3f9"' "$CONFIG/state/counters.json" || fail "counters not written by id"
-grep -q 'Tunnel connected' <(docker logs "$NAME" 2>&1) && fail "connected with a bogus token?" || true
+logged 'Tunnel connected' && fail "connected with a bogus token?" || true
 docker rm "$NAME" >/dev/null
 
 echo "== without the connector: TUNNEL_MODE=external, no token"
@@ -154,7 +195,7 @@ done
 [ "$(code /healthz)" = 200 ] || fail "healthz is not 200 in external mode"
 [ "$(code /)" = 200 ] || fail "GET / in external mode"
 docker exec "$NAME" pdftunnel healthcheck >/dev/null || fail "healthcheck fails in external mode"
-docker logs "$NAME" 2>&1 | grep -q 'TUNNEL_MODE=external' || fail "no external mode line"
+logged 'TUNNEL_MODE=external' || fail "no external mode line"
 docker stop -t 15 "$NAME" >/dev/null
 EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
 [ "$EXIT" = 0 ] || fail "exit code $EXIT in external mode"

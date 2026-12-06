@@ -305,3 +305,77 @@ def test_check_config_with_a_broken_pages_file(monkeypatch, paths, capsys):
     out = capsys.readouterr().out
     assert "List pages: 0 working, 1 broken" in out
     assert "  site/pages.yaml: the top level must be a mapping" in out
+
+
+BAD_DAY = f"host: {HOST}\npath: /dated\nfile: a.pdf\ncreated: 2026-02-30\n"
+
+
+def test_check_config_with_a_route_yaml_that_yaml_cannot_load(monkeypatch, paths, capsys):
+    """PyYAML raises no YAMLError for a day that does not exist: the command ended with a
+    traceback, for one document."""
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("TUNNEL_TOKEN", "x")
+    paths.config_file.write_text(CONFIG)
+    write_document(paths, "dated-d4t3", BAD_DAY)
+    assert main(["check-config"]) == 0
+    out = capsys.readouterr().out
+    assert "  dated-d4t3  [broken: route.yaml: not valid YAML: day is out of range" in out
+    assert "  catalogue-k3f9  docs.example.com/  ->  catalogue.pdf\n" in out
+
+
+def test_list_with_a_route_yaml_that_yaml_cannot_load(monkeypatch, paths, capsys):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    paths.config_file.write_text(CONFIG)
+    write_document(paths, "dated-d4t3", BAD_DAY)
+    assert main(["list"]) == 0
+    rows = {line.split()[0]: line.split() for line in capsys.readouterr().out.splitlines()[1:]}
+    assert rows["dated-d4t3"][2] == "broken" and rows["catalogue-k3f9"][2] == "on"
+
+
+@pytest.mark.parametrize("command", ["check-config", "list", "print-config"])
+def test_a_config_yaml_cannot_load_is_a_refusal_in_one_line(monkeypatch, paths, capsys, command):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    paths.config_file.write_text(CONFIG + "since: 2026-02-30\n")
+    assert main([command]) == EXIT_CONFIG_ERROR
+    err = capsys.readouterr().err
+    assert "not valid YAML: day is out of range for month" in err and "Traceback" not in err
+
+
+def test_check_config_with_a_pages_file_yaml_cannot_load(monkeypatch, paths, capsys):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    paths.config_file.write_text(CONFIG)
+    paths.site_dir.mkdir()
+    paths.pages_file.write_text(f"{HOST}:\n  title: T\n  since: 2026-02-30\n")
+    assert main(["check-config"]) == 0  # never a refusal
+    out = capsys.readouterr().out
+    assert "List pages: 0 working, 1 broken" in out
+    assert "  site/pages.yaml: not valid YAML: day is out of range for month" in out
+
+
+def test_check_config_and_the_page_agree_on_which_pictures_exist(
+    monkeypatch, paths, capsys, tmp_path
+):
+    """A link that leaves site/ is left out of the page, so check-config calls it missing."""
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    paths.config_file.write_text(CONFIG)
+    paths.site_dir.mkdir()
+    (tmp_path / "outside.png").write_bytes(b"png")
+    (paths.site_dir / "logo.png").symlink_to(tmp_path / "outside.png")
+    (paths.site_dir / "preview.png").write_bytes(b"png")
+    paths.pages_file.write_text(
+        f"{HOST}:\n  title: Guides\n  logo: logo.png\n  image: preview.png\n"
+    )
+    assert main(["check-config"]) == 0
+    out = capsys.readouterr().out
+    assert f"  site/pages.yaml: {HOST}: logo: logo.png is not in site/\n" in out
+    assert "preview.png is not in site/" not in out
+
+
+def test_check_config_names_a_file_linked_to_route_yaml_as_missing(monkeypatch, paths, capsys):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    paths.config_file.write_text(CONFIG)
+    folder = write_document(paths, "settings-s3t1", {"host": HOST, "path": "/s", "file": "d.pdf"})
+    (folder / "d.pdf").symlink_to(folder / "route.yaml")
+    assert main(["check-config"]) == 0
+    out = capsys.readouterr().out
+    assert "  settings-s3t1  docs.example.com/s  ->  d.pdf  [unlisted, file missing]\n" in out
