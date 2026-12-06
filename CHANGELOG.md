@@ -59,8 +59,18 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   last value, only when the request comes from a trusted proxy. A network is written under its
   own first address (`172.30.0.0/24`): `172.30.0.7/24` is refused, since it would trust the
   whole network.
-- `site.language` (`en` or `es`) for the folder listings, and the `panel:` settings that the
-  panel will read.
+- `site.language` (`en` or `es`) for the folder listings, and the `panel:` settings.
+- The panel, read-only so far: `pdftunnel admin` is a second process from the same image, with
+  one password. It answers only under `panel.host`, shows the documents by host name with
+  their links and opens, one document's settings, and a log of what was done; in Spanish or
+  English. Every request is checked (host name, method, session, forged requests) and every
+  answer carries its own strict headers. It refuses to start without `panel.host`, without a
+  password hash, or when `routes/` or `panel/` cannot be written. No tunnel entry may lead to
+  its container; HTTPS is the job of whatever stands in front of it.
+- `pdftunnel hash-password` makes the line for `PANEL_PASSWORD_HASH`
+  (`scrypt:n=65536,r=8,p=1:<salt>:<hash>`, one word): it asks twice at a silent prompt, or
+  reads one line from a pipe. Give it to the panel through `FILE__PANEL_PASSWORD_HASH`.
+- `check-config` says what `admin` would refuse to start with.
 
 ### Changed
 - A changed `config.yaml` or `site/pages.yaml` is read once two checks in a row see the same

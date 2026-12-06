@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block content %}
+{% if message %}
+<p class="error" role="alert">{{ message }}</p>
+{% endif %}
+{% if not waiting %}
+<form method="post" action="/login" class="card">
+  <label for="password">{{ words["panel.login.password"] }}</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+  <button type="submit" class="primary">{{ words["panel.login.submit"] }}</button>
+</form>
+{% endif %}
+{% endblock %}

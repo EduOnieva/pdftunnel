@@ -138,3 +138,21 @@ class TestTrustedProxies:
     def test_the_header_name_is_lower_cased(self, monkeypatch):
         monkeypatch.setenv("CLIENT_IP_HEADER", " CF-Connecting-IP ")
         assert EnvSettings().client_ip_header == "cf-connecting-ip"
+
+
+class TestThePanel:
+    def test_the_hash_is_a_secret(self, monkeypatch):
+        monkeypatch.setenv("PANEL_PASSWORD_HASH", "scrypt:n=65536,r=8,p=1:c2FsdA:aGFzaA")
+        env = EnvSettings()
+        assert env.panel_password_hash is not None
+        assert "c2FsdA" not in repr(env)
+        assert env.panel_password_hash.get_secret_value().startswith("scrypt:")
+
+    def test_an_empty_value_is_no_value(self, monkeypatch):
+        monkeypatch.setenv("PANEL_PASSWORD_HASH", "  ")
+        assert EnvSettings().panel_password_hash is None
+
+    def test_admin_listens_on_every_address_unless_told(self, monkeypatch):
+        assert EnvSettings().admin_bind == "0.0.0.0"  # also with the built-in connector mode
+        monkeypatch.setenv("WEB_BIND", "10.1.2.3")
+        assert EnvSettings().admin_bind == "10.1.2.3"

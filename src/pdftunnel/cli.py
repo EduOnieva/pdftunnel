@@ -6,6 +6,7 @@ only read.
 
 import argparse
 import asyncio
+import getpass
 import secrets
 import string
 import sys
@@ -32,6 +33,8 @@ from pdftunnel.config.env import TunnelMode
 from pdftunnel.config.pages import EXAMPLE_PAGES, check_blocks, missing_pictures, read_pages_file
 from pdftunnel.logging_setup import configure_logging
 from pdftunnel.migrate import HalfDoneError, MigrateError, carry_out, make_plan
+from pdftunnel.panel import admin_refusals, run_admin
+from pdftunnel.panel.password import hash_password
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable, site_picture
 from pdftunnel.store import Documents, DocumentStore, Entry
@@ -55,6 +58,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command")
     commands.add_parser(
         "run", help="serve the documents and run the tunnel (the container default)"
+    )
+    commands.add_parser("admin", help="the panel: upload and manage documents with one password")
+    commands.add_parser(
+        "hash-password",
+        help="make the line for PANEL_PASSWORD_HASH (asks for the password, or reads one line)",
     )
     check_help = f"validate config.yaml and every document, and list them. {PRINTS_ADDRESSES}"
     commands.add_parser("check-config", help=check_help, description=check_help)
@@ -91,6 +99,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def hash_password_command() -> int:
+    """Prints the hash line on stdout and nothing else there; prompts and problems go to
+    stderr. With a terminal it asks twice, without showing what is typed. Without one it reads
+    one line and asks nothing: a prompt would warn there, and show the password."""
+    if sys.stdin.isatty():
+        password = getpass.getpass("Password: ")
+        if getpass.getpass("Once more: ") != password:
+            print("Error: the two are not the same", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+    else:
+        password = sys.stdin.readline().rstrip("\r\n")
+    try:
+        line = hash_password(password)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    print(line)
+    return 0
+
+
 def make_token(length: int) -> str:
     if length < 8:
         raise ValueError("a token shorter than 8 characters can be guessed")
@@ -115,6 +143,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return EXIT_CONFIG_ERROR
         return 0
+    if args.command == "hash-password":
+        return hash_password_command()
 
     try:
         env = EnvSettings()
@@ -129,6 +159,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     paths = ConfigPaths(config_dir=env.config_dir)
     if args.command == "migrate":
         return migrate_folder(paths, args.host, args.route, act=args.act)
+    if args.command == "admin":
+        try:
+            return asyncio.run(run_admin(env, paths))
+        except ConfigError as exc:
+            return _report(exc)
+        except WebStartError as exc:
+            print(f"Cannot start: {exc}", file=sys.stderr)
+            return EXIT_START_ERROR
     if args.command == "run":
         # Only `run` writes: its state, and the example on a first start. The other commands read
         for problem in paths.ensure(paths.state_dir):
@@ -211,8 +249,8 @@ def check_config(env: EnvSettings, paths: ConfigPaths, config: Config) -> int:
     _check_pages(paths, config, documents, table)
     if env.tunnel_mode is TunnelMode.BUILTIN and env.tunnel_token is None:
         print("run would refuse to start: TUNNEL_TOKEN is not set")
-    if config.panel.host is None:
-        print("admin would refuse to start: panel.host is not set in config.yaml")
+    for problem in admin_refusals(env, paths, config):
+        print(f"admin would refuse to start: {problem}")
     return 0
 
 

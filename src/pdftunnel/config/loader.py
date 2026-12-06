@@ -221,10 +221,14 @@ class ConfigWatcher:
         paths: ConfigPaths,
         initial: Config,
         on_change: Callable[[Config], None] | None = None,
+        check: Callable[[Config], list[str]] | None = None,
     ) -> None:
         self._paths = paths
         self._config = initial
         self._on_change = on_change
+        # What this command needs from the file beyond its rules: an edit that takes it away
+        # is a broken edit, and the last good configuration stays
+        self._check = check
         self._file = SettledFile(paths.config_file)
         self._last_error: str | None = None
 
@@ -244,6 +248,8 @@ class ConfigWatcher:
             return False
         try:
             config = load_config(self._paths)
+            if self._check is not None and (missing := self._check(config)):
+                raise ConfigError(missing)
         except ConfigError as exc:
             message = "; ".join(exc.problems)
             if message != self._last_error:

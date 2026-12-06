@@ -1,6 +1,8 @@
 import http.server
+import io
 import json
 import logging
+import os
 import threading
 
 import pytest
@@ -8,6 +10,7 @@ import pytest
 from pdftunnel import __version__
 from pdftunnel.cli import EXIT_CONFIG_ERROR, EXIT_START_ERROR, main, make_token
 from pdftunnel.config.loader import EXAMPLE_TEXT
+from pdftunnel.panel.password import hash_password, parse_hash_line
 from tests.conftest import FAKES_BIN, HOST, OTHER, write_document
 
 pytestmark = pytest.mark.usefixtures("clean_env", "restore_logging")
@@ -22,6 +25,8 @@ def restore_logging():
     root.handlers[:] = handlers
     root.setLevel(level)
 
+
+HASH_LINE = hash_password("correct horse battery staple", salt=b"0123456789abcdef")
 
 CONFIG = f"""
 hosts: [{HOST}, {OTHER}]
@@ -105,6 +110,7 @@ def test_check_config_on_an_empty_folder(monkeypatch, tmp_path, capsys):
 def test_check_config_lists_documents(monkeypatch, paths, capsys):
     monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
     monkeypatch.setenv("TUNNEL_TOKEN", "x")
+    monkeypatch.setenv("PANEL_PASSWORD_HASH", HASH_LINE)
     paths.config_file.write_text(CONFIG)
     write_document(paths, "broken-b4d1", "host: [")
     write_document(
@@ -379,3 +385,179 @@ def test_check_config_names_a_file_linked_to_route_yaml_as_missing(monkeypatch, 
     assert main(["check-config"]) == 0
     out = capsys.readouterr().out
     assert "  settings-s3t1  docs.example.com/s  ->  d.pdf  [unlisted, file missing]\n" in out
+
+
+class TestHashPassword:
+    def test_through_a_pipe_it_reads_one_line_and_asks_nothing(self, monkeypatch, capsys):
+        monkeypatch.setattr("sys.stdin", io.StringIO("correct horse battery staple\nmore\n"))
+        monkeypatch.setattr("getpass.getpass", lambda *a, **k: pytest.fail("it asked"))
+        assert main(["hash-password"]) == 0
+        captured = capsys.readouterr()
+        # stdout carries the line and nothing else; nothing at all on stderr
+        assert captured.err == "" and captured.out.count("\n") == 1
+        assert parse_hash_line(captured.out.strip()).matches("correct horse battery staple")
+
+    def test_a_windows_line_end_is_not_part_of_the_password(self, monkeypatch, capsys):
+        monkeypatch.setattr("sys.stdin", io.StringIO("correct horse battery staple\r\n"))
+        assert main(["hash-password"]) == 0
+        assert parse_hash_line(capsys.readouterr().out.strip()).matches(
+            "correct horse battery staple"
+        )
+
+    def test_with_a_terminal_it_asks_twice_without_showing(self, monkeypatch, capsys):
+        class Terminal(io.StringIO):
+            def isatty(self) -> bool:
+                return True
+
+        asked: list[str] = []
+
+        def silent_prompt(prompt: str) -> str:
+            asked.append(prompt)
+            return "correct horse battery staple"
+
+        monkeypatch.setattr("sys.stdin", Terminal("this is not read\n"))
+        monkeypatch.setattr("getpass.getpass", silent_prompt)
+        assert main(["hash-password"]) == 0
+        assert asked == ["Password: ", "Once more: "]
+        captured = capsys.readouterr()
+        assert parse_hash_line(captured.out.strip()).matches("correct horse battery staple")
+        assert "correct horse" not in captured.out + captured.err
+
+    def test_two_that_differ_are_refused(self, monkeypatch, capsys):
+        class Terminal(io.StringIO):
+            def isatty(self) -> bool:
+                return True
+
+        answers = iter(["correct horse battery staple", "correct horse battery stapel"])
+        monkeypatch.setattr("sys.stdin", Terminal())
+        monkeypatch.setattr("getpass.getpass", lambda prompt: next(answers))
+        assert main(["hash-password"]) == EXIT_CONFIG_ERROR
+        captured = capsys.readouterr()
+        assert captured.out == "" and "the two are not the same" in captured.err
+
+    @pytest.mark.parametrize("typed", ["short\n", "\n", "", "elevenchars\n"])
+    def test_fewer_than_twelve_characters(self, monkeypatch, capsys, typed):
+        monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+        assert main(["hash-password"]) == EXIT_CONFIG_ERROR
+        captured = capsys.readouterr()
+        assert captured.out == "" and "at least 12 characters" in captured.err
+
+    def test_it_needs_no_config_folder_and_no_variable(self, monkeypatch, capsys, tmp_path):
+        monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "nowhere"))
+        monkeypatch.setenv("WEB_PORT", "not a number")  # the environment is not even read
+        monkeypatch.setattr("sys.stdin", io.StringIO("correct horse battery staple\n"))
+        assert main(["hash-password"]) == 0
+        assert not (tmp_path / "nowhere").exists()
+
+
+class TestAdminRefusals:
+    """`admin` refuses to start with exit code 2 and one clear line each; `check-config` says
+    the same lines without starting anything."""
+
+    def lines(self, capsys) -> list[str]:
+        return [line.strip("- ").strip() for line in capsys.readouterr().err.splitlines()[1:]]
+
+    def test_without_panel_host_and_without_a_hash(self, monkeypatch, paths, capsys):
+        monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+        paths.config_file.write_text(f"hosts: [{HOST}]\n")
+        assert main(["admin"]) == EXIT_CONFIG_ERROR
+        assert self.lines(capsys) == [
+            "panel.host is not set in config.yaml",
+            "PANEL_PASSWORD_HASH is not set (make one with `pdftunnel hash-password`)",
+        ]
+
+    @pytest.mark.parametrize("value", ["plain-text-password", "scrypt:n=1,r=8,p=1:c2FsdA:aGFzaA"])
+    def test_a_hash_that_does_not_parse_is_never_printed(self, monkeypatch, paths, capsys, value):
+        monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+        monkeypatch.setenv("PANEL_PASSWORD_HASH", value)
+        paths.config_file.write_text(CONFIG)
+        assert main(["admin"]) == EXIT_CONFIG_ERROR
+        err = capsys.readouterr().err
+        assert "PANEL_PASSWORD_HASH is not a line of `pdftunnel hash-password`" in err
+        assert value not in err and value.split(":")[-1] not in err.replace("<hash>", "")
+
+    def test_the_hash_through_a_file(self, monkeypatch, paths, capsys, tmp_path):
+        secret = tmp_path / "hash"
+        secret.write_text(HASH_LINE + "\n")  # a line end is fine: FILE__ strips it
+        monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+        monkeypatch.setenv("FILE__PANEL_PASSWORD_HASH", str(secret))
+        monkeypatch.setenv("TUNNEL_TOKEN", "x")
+        paths.config_file.write_text(CONFIG)
+        assert main(["check-config"]) == 0
+        assert "would refuse" not in capsys.readouterr().out
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root writes everywhere")
+    def test_folders_that_cannot_be_written_name_the_user(self, monkeypatch, paths, capsys):
+        monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+        monkeypatch.setenv("PANEL_PASSWORD_HASH", HASH_LINE)
+        paths.config_file.write_text(CONFIG)
+        paths.panel_dir.mkdir()
+        paths.routes_dir.chmod(0o555)
+        paths.panel_dir.chmod(0o555)
+        try:
+            assert main(["admin"]) == EXIT_CONFIG_ERROR
+        finally:
+            paths.routes_dir.chmod(0o755)
+            paths.panel_dir.chmod(0o755)
+        uid = os.getuid()
+        assert self.lines(capsys) == [
+            f"routes/ is not writable by user {uid}",
+            f"panel/ is not writable by user {uid}",
+        ]
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root writes everywhere")
+    def test_a_config_folder_that_cannot_be_written_at_all(self, monkeypatch, tmp_path, capsys):
+        folder = tmp_path / "config"
+        folder.mkdir()
+        (folder / "config.yaml").write_text(CONFIG)
+        folder.chmod(0o555)
+        monkeypatch.setenv("CONFIG_DIR", str(folder))
+        monkeypatch.setenv("PANEL_PASSWORD_HASH", HASH_LINE)
+        try:
+            assert main(["admin"]) == EXIT_CONFIG_ERROR
+            lines = self.lines(capsys)
+            assert main(["check-config"]) == 0  # it only reads, and says the same
+            out = capsys.readouterr().out
+        finally:
+            folder.chmod(0o755)
+        uid = os.getuid()
+        assert lines == [
+            f"routes/ is not writable by user {uid}",
+            f"panel/ is not writable by user {uid}",
+        ]
+        assert f"admin would refuse to start: routes/ is not writable by user {uid}\n" in out
+        assert sorted(p.name for p in folder.iterdir()) == ["config.yaml"]  # nothing was made
+
+    @pytest.mark.parametrize("content", [b"", b"short", b"x" * 40])
+    def test_a_damaged_secret_key(self, monkeypatch, paths, capsys, content):
+        monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+        monkeypatch.setenv("PANEL_PASSWORD_HASH", HASH_LINE)
+        paths.config_file.write_text(CONFIG)
+        paths.panel_dir.mkdir()
+        paths.secret_key_file.write_bytes(content)
+        assert main(["admin"]) == EXIT_CONFIG_ERROR
+        assert self.lines(capsys) == [
+            "panel/secret.key cannot be read or is not 32 bytes long: delete it and the panel "
+            "makes a new one (every session ends)"
+        ]
+        assert paths.secret_key_file.read_bytes() == content  # never written over
+
+    def test_check_config_says_what_admin_would_refuse(self, monkeypatch, paths, capsys):
+        monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+        monkeypatch.setenv("TUNNEL_TOKEN", "x")
+        monkeypatch.setenv("PANEL_PASSWORD_HASH", "nope")
+        paths.config_file.write_text(f"hosts: [{HOST}]\n")
+        before = sorted(p.name for p in paths.config_dir.iterdir())
+        assert main(["check-config"]) == 0
+        out = capsys.readouterr().out
+        assert "admin would refuse to start: panel.host is not set in config.yaml\n" in out
+        assert "admin would refuse to start: PANEL_PASSWORD_HASH is not a line of" in out
+        assert "nope" not in out.replace("is not", "")
+        assert sorted(p.name for p in paths.config_dir.iterdir()) == before  # it only reads
+
+    def test_a_broken_config_is_a_refusal_too(self, monkeypatch, paths, capsys):
+        monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+        monkeypatch.setenv("PANEL_PASSWORD_HASH", HASH_LINE)
+        paths.config_file.write_text(f"hosts: [{HOST}]\npanel:\n  host: {HOST}\n")
+        assert main(["admin"]) == EXIT_CONFIG_ERROR
+        assert "panel.host: must not be one of hosts:" in capsys.readouterr().err

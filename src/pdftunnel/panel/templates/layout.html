@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · {{ words["panel.title"] }}</title>
+  <link rel="stylesheet" href="/_pdftunnel/panel.css">
+  {% if csrf %}
+  <script src="/_pdftunnel/panel.js" defer></script>
+  {% endif %}
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">{{ words["panel.title"] }}</a>
+  {% if csrf %}
+  <nav>
+    <a href="/">{{ words["panel.nav.documents"] }}</a>
+    <a href="/log">{{ words["panel.nav.log"] }}</a>
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit">{{ words["panel.signout"] }}</button>
+    </form>
+  </nav>
+  {% endif %}
+</header>
+<main>
+  <h1>{{ title }}</h1>
+  {% block content %}{% endblock %}
+</main>
+<footer class="foot">
+  <a href="?lang={{ other_language }}" lang="{{ other_language }}">{{ words["panel.language.switch"] }}</a>
+</footer>
+</body>
+</html>

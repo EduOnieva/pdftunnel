@@ -56,6 +56,16 @@ class ConfigPaths:
         return self.config_dir / "panel"
 
     @property
+    def secret_key_file(self) -> Path:
+        """The key that signs the panel's cookies; made at its first start, mode 0600."""
+        return self.panel_dir / "secret.key"
+
+    @property
+    def actions_file(self) -> Path:
+        """What was done in the panel, one JSON object per line."""
+        return self.panel_dir / "actions.log"
+
+    @property
     def files_dir(self) -> Path:
         """The published files of a 1.x folder. Only `migrate` reads it."""
         return self.config_dir / "files"

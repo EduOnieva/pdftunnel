@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% block content %}
+{% if not groups %}
+<p class="empty">{{ words["panel.documents.none"] }}</p>
+{% endif %}
+{% for group in groups %}
+<section class="group">
+  <h2>{{ group.name }}{% if group.page %} <a class="small" href="{{ group.page }}" target="_blank" rel="noopener noreferrer">{{ words["panel.documents.list_page"] }}</a>{% endif %}</h2>
+  <ul class="documents">
+    {% for row in group.rows %}
+    <li class="card">
+      <a class="name" href="/d/{{ row.id }}">{{ row.label }}</a>
+      <span class="state {{ row.state }}">{{ words["panel.state." ~ row.state] }}</span>
+      {% if row.link %}
+      <span class="link">{{ row.link }}</span>
+      {% endif %}
+      {% if row.problem %}
+      <span class="problem">{{ row.problem }}</span>
+      {% endif %}
+      <span class="facts">
+        {% for mark in row.marks %}<span class="mark">{{ words[mark] }}</span>{% endfor %}
+        {% if row.size %}<span>{{ row.size }}</span>{% endif %}
+        {% if row.date %}<span>{{ row.date }}</span>{% endif %}
+        <span>{{ words["panel.opens"] }}: {{ row.opens }}</span>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}

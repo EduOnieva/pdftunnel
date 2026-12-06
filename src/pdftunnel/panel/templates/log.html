@@ -1,0 +1,29 @@
+{% extends "layout.html" %}
+{% block content %}
+{% if not entries %}
+<p class="empty">{{ words["panel.log.none"] }}</p>
+{% else %}
+<div class="card scroll">
+<table>
+  <thead>
+    <tr>
+      <th>{{ words["panel.log.time"] }}</th>
+      <th>{{ words["panel.log.action"] }}</th>
+      <th>{{ words["panel.log.address"] }}</th>
+      <th>{{ words["panel.log.detail"] }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for entry in entries %}
+    <tr>
+      <td>{{ entry.time }}</td>
+      <td>{{ entry.action }}{% if entry.id %} <a href="/d/{{ entry.id }}">{{ entry.id }}</a>{% endif %}</td>
+      <td>{{ entry.address }}</td>
+      <td>{{ entry.detail }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

@@ -304,3 +304,31 @@ def _write(file, text: str) -> None:
     file.write_text(text)
     stat = file.stat()
     os.utime(file, ns=(stat.st_atime_ns, max(stat.st_mtime_ns, before) + 10**9))
+
+
+class TestWhatACommandNeedsFromTheFile:
+    """`admin` needs panel.host: an edit that takes it away is a broken edit."""
+
+    @staticmethod
+    def needs_panel_host(config: Config) -> list[str]:
+        return [] if config.panel.host else ["panel.host is not set in config.yaml"]
+
+    def test_an_edit_that_takes_it_away_keeps_the_last_good_one(self, tmp_path, caplog):
+        paths = ConfigPaths(tmp_path)
+        paths.config_file.write_text(VALID)
+        watcher = ConfigWatcher(paths, load_config(paths), check=self.needs_panel_host)
+        _write(paths.config_file, "hosts: [docs.example.com]\n")
+        with caplog.at_level(logging.ERROR):
+            assert not watcher.poll()
+            assert not watcher.poll()
+        assert watcher.config.panel.host == "files.example.com"
+        assert watcher.last_error == "panel.host is not set in config.yaml"
+        assert "config.yaml not reloaded" in caplog.text
+
+    def test_an_edit_that_keeps_it_is_taken(self, tmp_path):
+        paths = ConfigPaths(tmp_path)
+        paths.config_file.write_text(VALID)
+        watcher = ConfigWatcher(paths, load_config(paths), check=self.needs_panel_host)
+        _write(paths.config_file, "hosts: [new.example.com]\npanel:\n  host: files.example.com\n")
+        assert not watcher.poll()
+        assert watcher.poll() and watcher.config.hosts == ["new.example.com"]

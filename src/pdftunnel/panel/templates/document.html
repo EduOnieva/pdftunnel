@@ -1,0 +1,23 @@
+{% extends "layout.html" %}
+{% block content %}
+<p><a href="/">← {{ words["panel.document.back"] }}</a></p>
+{% if link %}
+<section class="card">
+  <label for="link">{{ words["panel.document.link"] }}</label>
+  <input id="link" type="text" readonly value="{{ link }}">
+  <button type="button" class="primary" data-copy="link" data-copied="{{ words["panel.document.copied"] }}" hidden>{{ words["panel.document.copy"] }}</button>
+</section>
+{% endif %}
+<section class="card">
+  <dl>
+    {% for name, value in facts %}
+    <dt>{{ words[name] }}</dt>
+    <dd>{{ value }}</dd>
+    {% endfor %}
+  </dl>
+</section>
+<section class="card">
+  <p class="count">{{ words["panel.opens"] }}: <strong>{{ opens }}</strong></p>
+  <p class="small">{{ meaning }}</p>
+</section>
+{% endblock %}

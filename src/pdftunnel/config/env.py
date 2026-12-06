@@ -86,6 +86,8 @@ class EnvSettings(BaseSettings):
     trusted_proxies: Annotated[tuple[IPNetwork, ...], NoDecode] = ()
     client_ip_header: str = "x-forwarded-for"
     tunnel_token: SecretStr | None = None
+    # The line `pdftunnel hash-password` prints; `admin` needs it, through FILE__ as a rule
+    panel_password_hash: SecretStr | None = None
     api_token: SecretStr | None = Field(None, description="Bearer token that enables /api/status")
     cloudflared_bin: Path = Path("/usr/local/bin/cloudflared")
     reload_seconds: float = Field(2.0, gt=0, description="How often config.yaml is checked")
@@ -142,7 +144,12 @@ class EnvSettings(BaseSettings):
             return self.web_bind
         return LOOPBACK if self.tunnel_mode is TunnelMode.BUILTIN else EVERY_ADDRESS
 
-    @field_validator("tunnel_token", "api_token")
+    @property
+    def admin_bind(self) -> str:
+        """Where `admin` listens: plain HTTP, behind whatever stands in front of it."""
+        return self.web_bind or EVERY_ADDRESS
+
+    @field_validator("tunnel_token", "api_token", "panel_password_hash")
     @classmethod
     def non_empty_token(cls, value: SecretStr | None) -> SecretStr | None:
         if value is not None and not value.get_secret_value().strip():

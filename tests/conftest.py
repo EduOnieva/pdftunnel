@@ -149,6 +149,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
             "WEB_PORT",
             "TUNNEL_TOKEN",
             "API_TOKEN",
+            "PANEL_PASSWORD_HASH",
             "CLOUDFLARED_BIN",
             "RELOAD_SECONDS",
             "LOG_LEVEL",

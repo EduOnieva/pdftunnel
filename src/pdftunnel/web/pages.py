@@ -71,6 +71,11 @@ def render(template: str, deps: WebDeps, cache: str, **context: Any) -> HTMLResp
 _ADDRESS_SAFE = "/!$&'()*+,;=:@-._~"
 
 
+def encoded_address(path: str) -> str:
+    """An address as it is written into a page or copied: it stays one link in a chat."""
+    return quote(path, safe=_ADDRESS_SAFE)
+
+
 def listing_page(deps: WebDeps, document: Document, directory: Path) -> HTMLResponse:
     entries: list[dict[str, str]] = []
     for file in deps.source.routes.listing(directory):
@@ -81,7 +86,7 @@ def listing_page(deps: WebDeps, document: Document, directory: Path) -> HTMLResp
         entries.append(
             {
                 "label": file.name,
-                "href": quote(f"{document.path}{file.name}", safe=_ADDRESS_SAFE),
+                "href": encoded_address(f"{document.path}{file.name}"),
                 "size": human_size(stat.st_size),
                 "modified": datetime.fromtimestamp(stat.st_mtime, UTC).strftime("%Y-%m-%d"),
             }
@@ -125,7 +130,7 @@ def _cards(deps: WebDeps, host: str, page: Page) -> list[dict[str, Any]]:
     shown = card_entries(deps.source.documents, deps.source.routes, host, page)
     return [
         {
-            "href": quote(entry.document.path, safe=_ADDRESS_SAFE),
+            "href": encoded_address(entry.document.path),
             "title": entry.document.label,
             "description": entry.document.description,
             "video": entry.document.video,

@@ -7,19 +7,23 @@ set -euo pipefail
 
 IMAGE="${1:-pdftunnel:dev}"
 NAME="pdftunnel-smoke-$$"
+PANEL_NAME="pdftunnel-smoke-panel-$$"
 WORK="$(mktemp -d)"
-trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$WORK" 2>/dev/null || true' EXIT
+trap 'docker rm -f "$NAME" "$PANEL_NAME" >/dev/null 2>&1 || true; rm -rf "$WORK" 2>/dev/null || true' EXIT
 
 HOST=docs.example.com
 LIST=list.example.org    # has a list page
 BARE=bare.example.net    # has neither a list page nor a document at /
+PANEL_HOST=panel.example.com
 CONFIG="$WORK/config"
-mkdir -p "$CONFIG/routes" "$CONFIG/state" "$CONFIG/site"
+mkdir -p "$CONFIG/routes" "$CONFIG/state" "$CONFIG/site" "$CONFIG/panel"
 cat > "$CONFIG/config.yaml" <<YAML
 hosts:
   - $HOST
   - $LIST
   - $BARE
+panel:
+  host: $PANEL_HOST
 YAML
 cat > "$CONFIG/site/pages.yaml" <<YAML
 $LIST:
@@ -199,5 +203,48 @@ logged 'TUNNEL_MODE=external' || fail "no external mode line"
 docker stop -t 15 "$NAME" >/dev/null
 EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
 [ "$EXIT" = 0 ] || fail "exit code $EXIT in external mode"
+
+echo "== the panel: its own container, the same image"
+# The hash is made in the image itself, through a pipe: scrypt works on Alpine
+PASSWORD='smoke test password'
+printf '%s\n' "$PASSWORD" | docker run --rm -i $AS_ME "$IMAGE" hash-password > "$WORK/panel_hash"
+grep -Eq '^scrypt:n=65536,r=8,p=1:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]{43}$' "$WORK/panel_hash" \
+  || { echo "FAIL: hash-password printed something else" >&2; exit 1; }
+chmod a+r "$WORK/panel_hash"
+# The panel's mounts: it writes the documents and its own folder, and only reads the rest
+PANEL_MOUNTS="-v $CONFIG/config.yaml:/config/config.yaml:ro -v $CONFIG/site:/config/site:ro -v $CONFIG/routes:/config/routes -v $CONFIG/panel:/config/panel -v $CONFIG/state:/config/state:ro -v $WORK/panel_hash:/run/secrets/panel_password_hash:ro"
+docker run -d --name "$PANEL_NAME" $AS_ME \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+  $PANEL_MOUNTS -e FILE__PANEL_PASSWORD_HASH=/run/secrets/panel_password_hash \
+  -p 127.0.0.1::8080 "$IMAGE" admin >/dev/null
+PORT="$(docker port "$PANEL_NAME" 8080 | head -1 | sed 's/.*://')"
+BASE="http://127.0.0.1:$PORT"
+panel_fail() { echo "FAIL: $*" >&2; docker logs "$PANEL_NAME" >&2; exit 1; }
+panel() { curl -s -H "Host: $PANEL_HOST" "$@"; }
+for _ in $(seq 1 50); do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/healthz")" = 200 ] && break
+  sleep 0.2
+done
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/healthz")" = 200 ] || panel_fail "healthz is not 200"
+docker exec "$PANEL_NAME" pdftunnel healthcheck >/dev/null || panel_fail "healthcheck fails for the panel"
+status="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $HOST" "$BASE/login")"
+[ "$status" = 404 ] || panel_fail "a wrong Host returned $status"
+REDIRECT="$(panel -D - -o /dev/null "$BASE/")"
+grep -qi '^HTTP/1.1 303' <<<"$REDIRECT" || panel_fail "a page without a session: $REDIRECT"
+grep -qi '^location: /login' <<<"$REDIRECT" || panel_fail "the redirect does not lead to /login"
+grep -qi '^cache-control: no-store' <<<"$REDIRECT" || panel_fail "no Cache-Control on the redirect"
+status="$(panel -o /dev/null -w '%{http_code}' --data-urlencode 'password=not the password' "$BASE/login")"
+[ "$status" = 403 ] || panel_fail "a wrong password returned $status"
+SIGNED="$(panel -D - -o /dev/null --data-urlencode "password=$PASSWORD" "$BASE/login")"
+grep -qi '^HTTP/1.1 303' <<<"$SIGNED" || panel_fail "the sign-in: $SIGNED"
+COOKIE="$(grep -i '^set-cookie: __Host-pdftunnel=' <<<"$SIGNED" | sed 's/^[^:]*: //; s/;.*//')"
+[ -n "$COOKIE" ] || panel_fail "no session cookie"
+grep -qi 'Secure; HttpOnly; SameSite=Strict' <<<"$SIGNED" || panel_fail "the cookie's attributes"
+panel -H "Cookie: $COOKIE" "$BASE/" | grep -q 'href="/d/catalogue-k3f9"' || panel_fail "the documents are not listed"
+[ -s "$CONFIG/panel/secret.key" ] || panel_fail "no secret.key was made"
+grep -q '"action": "login"' "$CONFIG/panel/actions.log" || panel_fail "the sign-in is not in the action log"
+docker stop -t 15 "$PANEL_NAME" >/dev/null
+EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$PANEL_NAME")"
+[ "$EXIT" = 0 ] || panel_fail "the panel's exit code is $EXIT"
 
 echo "OK"
