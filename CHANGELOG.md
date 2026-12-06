@@ -2,8 +2,45 @@
 
 ## Unreleased
 
-Work towards 2.0, a breaking release. So far only the version number has changed: it is now
-2.0 (`pdftunnel --version`, `/api/status`). The image still behaves as 1.1.
+Work towards 2.0, a breaking release. A 1.x `/config` folder does not start under it.
+
+### Breaking
+- One folder per document: `routes/<id>/` holds the document's file and its own
+  `route.yaml` (host name, address, file, settings). `config.yaml` keeps only the general
+  settings. A 1.x `config.yaml` is refused, and its `routes:`, `site.index` and `site.title`
+  say where they moved.
+- Documents belong to a host name. `config.yaml` lists the public host names under `hosts:`;
+  a request under any other name, or for an address no switched-on document has, is "not
+  found".
+- The index page at `/` is gone; a list page per host name takes its place in a later step.
+- `listed` now defaults to `false`, and means "on the list page and open to search engines".
+  An unlisted document's answers carry `X-Robots-Tag: noindex`; the pages no longer carry a
+  robots line.
+- `/api/status` lists `documents` (with their `id`, `host` and `error`) in place of `routes`,
+  and `config` has `hosts`, `documents`, `broken` and `pages` in place of `routes` and `index`.
+- The counters count by document id.
+- `check-config`, `list` and `print-config` only read: they no longer create folders or write
+  the example `config.yaml`. Only `run` does.
+- The image has no `VOLUME` line any more: a forgotten mount fails on the read-only root instead
+  of being written into an unnamed volume.
+
+### Added
+- `route.yaml` settings: `title`, `description`, `video`, `enabled`, `created`, `updated`.
+- A broken document (no `route.yaml`, a rule broken, a host name not in `hosts:`, `access: true`
+  without the `access:` settings, an address another switched-on document already has) is
+  reported once and left out; every other document keeps working.
+- `pdftunnel list`: the documents as a table, with their state and opens.
+- `site.language` (`en` or `es`) for the folder listings, and the `panel:` settings that the
+  panel will read.
+
+### Changed
+- A changed `config.yaml` is read once two checks in a row see the same file, so a tool that
+  replaces the file in steps is never read half-way. An edit arrives in 2 to 4 seconds.
+- Every answer carries `Cache-Control`: "not found", `405`, `416` and errors `no-store`, the
+  stylesheets `no-cache` with `304` answers, a folder listing behind Access `private, no-store`.
+- Only `GET` and `HEAD` are answered, by the server itself; `HEAD` works wherever `GET` does,
+  `/healthz` and `/api/status` included.
+- `pdftunnel token` makes 22 characters by default.
 
 ## 1.1 - 2026-11-03
 

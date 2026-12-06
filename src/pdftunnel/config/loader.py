@@ -1,7 +1,8 @@
 """Read, validate and watch `config.yaml`.
 
-The file is re-read while the container runs. A broken edit keeps the last good configuration
-and is logged once, so a typo never takes a public page down; at startup it is an error.
+The file is re-read while the container runs, once a change has settled. A broken edit keeps the
+last good configuration and is logged once, so a typo never takes a public page down; at
+startup it is an error.
 """
 
 import logging
@@ -18,40 +19,41 @@ from pdftunnel.paths import ConfigPaths
 log = logging.getLogger(__name__)
 
 EXAMPLE_TEXT = """\
-# pdftunnel configuration. Re-read while the container runs: edit, save, done.
-# Files live next to this file under files/. Only what a route names is served; anything
-# else in files/ (an old version, a draft) stays unreachable.
+# pdftunnel configuration: the general settings. Re-read while the container runs.
+# Each document lives in its own folder under routes/, with its file and a route.yaml.
 
-routes:
-  # The catalogue at the root of your hostname: https://docs.example.com/
-  # - path: /
-  #   file: catalogue.pdf
-  #   filename: "Catalogue 2026.pdf"   # the name the browser shows and saves
-  #   disposition: inline              # inline (open in the browser) | attachment (download)
-
-  # A secret link: an unguessable path, no login. `pdftunnel token` prints one.
-  # - path: /prices-k7f3q9x2
-  #   file: prices.pdf
-  #   listed: false                    # kept off the index page
-
-  # A folder: every file under files/docs is served at /docs/<name>
-  # - path: /docs/
-  #   dir: docs
-  #   listing: true                    # a file list at /docs/ (default: false)
-  #   access: true                     # only through a Cloudflare Access login (see below)
+# The public host names this instance answers for. A request under any other name is
+# "not found". At Cloudflare, one tunnel entry per host name, with an empty path.
+hosts:
+  # - docs.example.com
 
 site:
-  title: pdftunnel
-  index: false      # true: a page at / listing the routes marked `listed` (unless / is a route)
+  language: en      # en | es. The language of the public pages
 
 cache:
   max_age: 300      # seconds browsers and Cloudflare may cache a file. 0 disables caching
 
-# Only for routes with access: true. The Access application in Zero Trust gives both values.
+# Only for documents with access: true. The Access application in Zero Trust gives both values.
 access:
   team_domain:      # myteam.cloudflareaccess.com
   audience:         # the application's AUD tag
+
+# Only read by `pdftunnel admin`, the panel
+panel:
+  host:             # the one name the panel answers to, for example files.example.com
+  language: es      # es | en. The language the panel opens in
+  upload_max_mb: 100
+  trash_days: 30    # days a deleted document or a replaced file is kept. 0: none
+  session_days: 7   # days a sign-in lasts
 """
+
+# Keys of a 1.x file. Each one gets the way out instead of pydantic's "extra inputs"
+_MOVED_TOP = {"routes": 'routes: moved to routes/<id>/route.yaml in 2.0; run "pdftunnel migrate"'}
+_MOVED_SITE = {
+    key: f'site.{key}: moved to site/pages.yaml in 2.0; run "pdftunnel migrate"'
+    for key in ("index", "title")
+}
+_UNSET = object()
 
 
 class ConfigError(Exception):
@@ -63,7 +65,7 @@ class ConfigError(Exception):
 
 
 def format_validation_errors(exc: ValidationError) -> list[str]:
-    """`routes[1].path: must start with /` instead of pydantic's multi-line report."""
+    """`hosts[1]: must be a host name ...` instead of pydantic's multi-line report."""
     problems: list[str] = []
     for error in exc.errors():
         location = ""
@@ -72,6 +74,16 @@ def format_validation_errors(exc: ValidationError) -> list[str]:
         message = error["msg"].removeprefix("Value error, ").removeprefix("Assertion failed, ")
         problems.append(f"{location}: {message}" if location else message)
     return problems
+
+
+def without_empty_values(data: dict[Any, Any]) -> dict[Any, Any]:
+    """A section whose entries are all commented out, or an empty `team_domain:`, parse as None;
+    they mean "not given", one level down as well."""
+    return {
+        key: {k: v for k, v in value.items() if v is not None} if isinstance(value, dict) else value
+        for key, value in data.items()
+        if value is not None
+    }
 
 
 def ensure_config_files(paths: ConfigPaths) -> bool:
@@ -95,16 +107,20 @@ def parse_config_text(text: str, source: str = "config.yaml") -> Config:
         data = {}
     if not isinstance(data, dict):
         raise ConfigError([f"{source}: the top level must be a mapping"])
-    # A section whose entries are all commented out, or an empty `team_domain:`, parse as
-    # None; they mean "not given"
-    data = {k: v for k, v in data.items() if v is not None}
-    access = data.get("access")
-    if isinstance(access, dict):
-        data["access"] = {k: v for k, v in access.items() if v is not None}
+    problems = [help_text for key, help_text in _MOVED_TOP.items() if key in data]
+    site = data.get("site")
+    if isinstance(site, dict):
+        problems += [help_text for key, help_text in _MOVED_SITE.items() if key in site]
+        data = {**data, "site": {k: v for k, v in site.items() if k not in _MOVED_SITE}}
+    data = without_empty_values({k: v for k, v in data.items() if k not in _MOVED_TOP})
+    config: Config | None = None
     try:
-        return Config.model_validate(data)
+        config = Config.model_validate(data)
     except ValidationError as exc:
-        raise ConfigError([f"{source}: {p}" for p in format_validation_errors(exc)]) from exc
+        problems += format_validation_errors(exc)
+    if problems or config is None:
+        raise ConfigError([f"{source}: {p}" for p in problems])
+    return config
 
 
 def load_config(paths: ConfigPaths) -> Config:
@@ -112,8 +128,9 @@ def load_config(paths: ConfigPaths) -> Config:
         text = paths.config_file.read_text(encoding="utf-8")
     except FileNotFoundError:
         return Config()
-    except OSError as exc:
-        raise ConfigError([f"cannot read {paths.config_file}: {exc.strerror or exc}"]) from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+        raise ConfigError([f"cannot read {paths.config_file}: {reason}"]) from exc
     return parse_config_text(text, str(paths.config_file))
 
 
@@ -121,7 +138,7 @@ def dump_config(config: Config) -> str:
     return yaml.safe_dump(config.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
 
 
-def _signature(path: Path) -> tuple[int, int] | None:
+def file_signature(path: Path) -> tuple[int, int] | None:
     try:
         stat = path.stat()
     except OSError:
@@ -129,8 +146,34 @@ def _signature(path: Path) -> tuple[int, int] | None:
     return stat.st_mtime_ns, stat.st_size
 
 
+class SettledFile:
+    """Tells when a watched file has changed and then stayed the same for one more check.
+
+    Tools replace a file in steps (git deletes it, creates it, then writes into it), and a
+    check can fall between two of them. Missing, empty or half-written at one check is
+    therefore never read: only what two checks in a row agree on.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._in_use = file_signature(path)
+        self._seen: object = _UNSET
+
+    def changed(self) -> bool:
+        current = file_signature(self._path)
+        if current == self._in_use:
+            self._seen = _UNSET
+            return False
+        if current != self._seen:
+            self._seen = current
+            return False
+        self._in_use = current
+        self._seen = _UNSET
+        return True
+
+
 class ConfigWatcher:
-    """Holds the current configuration and re-reads the file when it changes."""
+    """Holds the current configuration and re-reads the file when a change has settled."""
 
     def __init__(
         self,
@@ -141,7 +184,7 @@ class ConfigWatcher:
         self._paths = paths
         self._config = initial
         self._on_change = on_change
-        self._signature = _signature(paths.config_file)
+        self._file = SettledFile(paths.config_file)
         self._last_error: str | None = None
 
     @property
@@ -154,11 +197,10 @@ class ConfigWatcher:
         return self._last_error
 
     def poll(self) -> bool:
-        """Re-read the file if it changed. Returns True when a new configuration is in use."""
-        signature = _signature(self._paths.config_file)
-        if signature == self._signature:
+        """Re-read the file if it changed and settled. Returns True when a new configuration
+        is in use."""
+        if not self._file.changed():
             return False
-        self._signature = signature
         try:
             config = load_config(self._paths)
         except ConfigError as exc:
@@ -171,7 +213,7 @@ class ConfigWatcher:
             log.info("config.yaml is valid again")
         self._last_error = None
         self._config = config
-        log.info("Configuration reloaded: %d route(s)", len(config.routes))
+        log.info("Configuration reloaded: %d host name(s)", len(config.hosts))
         if self._on_change is not None:
             self._on_change(config)
         return True

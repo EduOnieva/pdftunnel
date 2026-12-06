@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke test of a built image: start it the way the compose file does (read-only, no
-# capabilities, unprivileged user) with a bogus tunnel token and a mapped port, fetch a file,
-# check the headers and the endpoints, then stop it and expect a clean exit.
+# capabilities, unprivileged user, a mount for each folder) with a bogus tunnel token and a
+# mapped port, fetch documents under their host names, check the headers and the endpoints,
+# then stop it and expect a clean exit.
 set -euo pipefail
 
 IMAGE="${1:-pdftunnel:dev}"
@@ -9,33 +10,44 @@ NAME="pdftunnel-smoke-$$"
 WORK="$(mktemp -d)"
 trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$WORK" 2>/dev/null || true' EXIT
 
-mkdir -p "$WORK/config/files/docs"
-printf '%%PDF-1.4\n%%%%EOF\n' > "$WORK/config/files/catalogue.pdf"
-printf '%%PDF-1.4\n%%%%EOF\n' > "$WORK/config/files/old.pdf"
-printf 'hello\n' > "$WORK/config/files/docs/a.txt"
-cat > "$WORK/config/config.yaml" <<'YAML'
-routes:
-  - path: /
-    file: catalogue.pdf
-    filename: "Catálogo.pdf"
-  - path: /docs/
-    dir: docs
-    listing: true
+HOST=docs.example.com
+CONFIG="$WORK/config"
+mkdir -p "$CONFIG/routes" "$CONFIG/state"
+cat > "$CONFIG/config.yaml" <<YAML
+hosts:
+  - $HOST
 YAML
-chmod -R a+rwX "$WORK/config"
+document() {  # id, then the lines of its route.yaml
+  local id="$1"; shift
+  mkdir -p "$CONFIG/routes/$id"
+  printf '%s\n' "$@" > "$CONFIG/routes/$id/route.yaml"
+}
+document catalogue-k3f9 "host: $HOST" "path: /" "file: catalogue.pdf" 'filename: "Catálogo.pdf"' "listed: true"
+printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/catalogue-k3f9/catalogue.pdf"
+printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/catalogue-k3f9/old.pdf"
+document docs-d0c5 "host: $HOST" "path: /docs/" "dir: files" "listing: true" "listed: true"
+mkdir -p "$CONFIG/routes/docs-d0c5/files"
+printf 'hello\n' > "$CONFIG/routes/docs-d0c5/files/a.txt"
+document secret-x9y8 "host: $HOST" "path: /secret-k7f3q9x2" "file: s.pdf"
+printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/secret-x9y8/s.pdf"
+document off-0ff1 "host: $HOST" "path: /off" "file: o.pdf" "listed: true" "enabled: false"
+printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/off-0ff1/o.pdf"
+chmod -R a+rwX "$CONFIG"
 # Every run as the caller's own user, the way the compose file's `user:` override does, so
-# what the container writes (config/state) is owned by the caller and can be cleaned up
+# what the container writes (state/) is owned by the caller and can be cleaned up
 AS_ME="--user $(id -u):$(id -g)"
+# The public container's mounts: it reads the settings and the documents, and writes its state
+MOUNTS="-v $CONFIG/config.yaml:/config/config.yaml:ro -v $CONFIG/routes:/config/routes:ro -v $CONFIG/state:/config/state"
 
 echo "== --version, check-config, token"
 docker run --rm $AS_ME "$IMAGE" --version
-docker run --rm $AS_ME -v "$WORK/config:/config" "$IMAGE" check-config
-docker run --rm $AS_ME "$IMAGE" token | grep -Eq '^[a-z0-9]{12}$'
+docker run --rm $AS_ME $MOUNTS "$IMAGE" check-config
+docker run --rm $AS_ME "$IMAGE" token | grep -Eq '^[a-z0-9]{22}$'
 
 echo "== start"
 docker run -d --name "$NAME" $AS_ME \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-  -v "$WORK/config:/config" \
+  $MOUNTS \
   -e TUNNEL_TOKEN=bogus -e API_TOKEN=smoke -e WEB_BIND=0.0.0.0 -p 127.0.0.1::8080 \
   "$IMAGE" >/dev/null
 PORT="$(docker port "$NAME" 8080 | head -1 | sed 's/.*://')"
@@ -46,31 +58,43 @@ for _ in $(seq 1 50); do
 done
 
 fail() { echo "FAIL: $*" >&2; docker logs "$NAME" >&2; exit 1; }
+get() { curl -s -H "Host: $HOST" "$@"; }
+code() { get --path-as-is -o /dev/null -w '%{http_code}' "$BASE$1"; }
 
 echo "== the file"
-HEADERS="$(curl -s -D - -o "$WORK/got.pdf" "$BASE/")"
+HEADERS="$(get -D - -o "$WORK/got.pdf" "$BASE/")"
 grep -qi '^HTTP/1.1 200' <<<"$HEADERS" || fail "GET / is not 200: $HEADERS"
 grep -qi '^content-type: application/pdf' <<<"$HEADERS" || fail "content-type"
 grep -qi "^content-disposition: inline; filename\*=utf-8''Cat%C3%A1logo.pdf" <<<"$HEADERS" || fail "disposition"
 grep -qi '^cache-control: public, max-age=300' <<<"$HEADERS" || fail "cache-control"
 grep -qi '^x-content-type-options: nosniff' <<<"$HEADERS" || fail "nosniff"
+grep -qi '^x-robots-tag:' <<<"$HEADERS" && fail "x-robots-tag on a listed document"
 grep -qi '^server:' <<<"$HEADERS" && fail "server header present"
-cmp -s "$WORK/got.pdf" "$WORK/config/files/catalogue.pdf" || fail "body differs"
-[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Range: bytes=0-3' "$BASE/")" = 206 ] || fail "range"
+cmp -s "$WORK/got.pdf" "$CONFIG/routes/catalogue-k3f9/catalogue.pdf" || fail "body differs"
+[ "$(get -o /dev/null -w '%{http_code}' -H 'Range: bytes=0-3' "$BASE/")" = 206 ] || fail "range"
+
+echo "== an unlisted document asks search engines to stay away"
+get -D - -o /dev/null "$BASE/secret-k7f3q9x2" | grep -qi '^x-robots-tag: noindex' || fail "x-robots-tag"
 
 echo "== what must not be served"
-for path in /old.pdf /catalogue.pdf /files/catalogue.pdf /docs/../old.pdf /nope; do
-  code="$(curl -s --path-as-is -o /dev/null -w '%{http_code}' "$BASE$path")"
-  [ "$code" = 404 ] || fail "$path returned $code"
+for path in /old.pdf /catalogue.pdf /route.yaml /catalogue-k3f9/catalogue.pdf /docs/../old.pdf /off /nope; do
+  status="$(code "$path")"
+  [ "$status" = 404 ] || fail "$path returned $status"
 done
+status="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: nope.example.com' "$BASE/")"
+[ "$status" = 404 ] || fail "a host name that is not in hosts: returned $status"
+not_found="$(get -D - -o /dev/null "$BASE/nope")"
+grep -qi '^cache-control: no-store' <<<"$not_found" || fail "no Cache-Control on not found"
+status="$(get -o /dev/null -w '%{http_code}' -X POST "$BASE/")"
+[ "$status" = 405 ] || fail "POST returned $status"
 
 echo "== listing, health, status"
-curl -s "$BASE/docs/" | grep -q 'href="/docs/a.txt"' || fail "listing"
-[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/healthz")" = 503 ] || fail "healthz should be 503 with a bogus token"
-[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/status")" = 401 ] || fail "status without token"
-STATUS="$(curl -s -H 'Authorization: Bearer smoke' "$BASE/api/status")"
+get "$BASE/docs/" | grep -q 'href="/docs/a.txt"' || fail "listing"
+[ "$(code /healthz)" = 503 ] || fail "healthz should be 503 with a bogus token"
+[ "$(code /api/status)" = 401 ] || fail "status without token"
+STATUS="$(get -H 'Authorization: Bearer smoke' "$BASE/api/status")"
 grep -q '"state": *"\(down\|connecting\)"' <<<"$STATUS" || fail "tunnel state: $STATUS"
-grep -q '"path": *"/"' <<<"$STATUS" || fail "routes in status"
+grep -q '"id": *"catalogue-k3f9"' <<<"$STATUS" || fail "documents in status"
 docker exec "$NAME" pdftunnel healthcheck && fail "healthcheck should fail" || true
 
 echo "== restart loop is running"
@@ -86,7 +110,7 @@ docker stop -t 15 "$NAME" >/dev/null
 EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
 [ "$EXIT" = 0 ] || fail "exit code $EXIT"
 docker logs "$NAME" 2>&1 | grep -q 'Stopped' || fail "no Stopped line"
-[ -f "$WORK/config/state/counters.json" ] || fail "counters not written"
+grep -q '"catalogue-k3f9"' "$CONFIG/state/counters.json" || fail "counters not written by id"
 grep -q 'Tunnel connected' <(docker logs "$NAME" 2>&1) && fail "connected with a bogus token?" || true
 
 echo "OK"

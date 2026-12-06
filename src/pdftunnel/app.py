@@ -1,5 +1,5 @@
-"""The service: the web server, the tunnel, the configuration watcher and the counters,
-started together and stopped in order."""
+"""The service: the web server, the tunnel, the watcher of the configuration and the documents,
+and the counters, started together and stopped in order."""
 
 import asyncio
 import contextlib
@@ -14,7 +14,8 @@ from pdftunnel.access import AccessVerifier
 from pdftunnel.config import Config, ConfigError, ConfigWatcher, EnvSettings, load_config
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
-from pdftunnel.tunnel import TunnelStatus, TunnelSupervisor
+from pdftunnel.store import Documents, DocumentStore
+from pdftunnel.tunnel import TunnelSupervisor
 from pdftunnel.web import create_app
 
 log = logging.getLogger(__name__)
@@ -26,25 +27,47 @@ class WebStartError(Exception):
     """The web server could not start, usually a port in use."""
 
 
-class LiveConfig:
-    """The configuration in use, swapped as a whole when the file changes."""
+class LiveState:
+    """The configuration and the documents in use, swapped as a whole when something changes."""
 
-    def __init__(self, paths: ConfigPaths, config: Config) -> None:
+    def __init__(self, paths: ConfigPaths, config: Config, store: DocumentStore) -> None:
         self._paths = paths
+        self._store = store
         self._config = config
-        self._routes = RouteTable(config, paths.files_dir)
         self._verifier = self._build_verifier(config)
         self._error: str | None = None
+        store.scan()
+        self._documents = Documents()
+        self._routes = RouteTable(paths.routes_dir, (), ())
+        self._rebuild()
 
     @staticmethod
     def _build_verifier(config: Config) -> AccessVerifier | None:
         return AccessVerifier(config.access) if config.access.is_configured else None
 
+    def _rebuild(self) -> None:
+        documents = self._store.resolve(self._config)
+        self._store.report(documents)
+        self._documents = documents
+        self._routes = RouteTable(self._paths.routes_dir, self._config.hosts, documents.entries)
+
     def update(self, config: Config) -> None:
-        if config.access != self._config.access:
-            self._verifier = self._build_verifier(config)
-        self._routes = RouteTable(config, self._paths.files_dir)
+        """A new config.yaml. Documents are checked again when what they depend on changed."""
+        previous = self._config
         self._config = config
+        if config.access != previous.access:
+            self._verifier = self._build_verifier(config)
+        if config.host_set != previous.host_set or config.access != previous.access:
+            self._rebuild()
+            log.info("Documents reloaded: %s", self._documents.summary())
+
+    def poll_documents(self) -> bool:
+        """Look at routes/ and take what changed. Returns whether anything did."""
+        if not self._store.scan():
+            return False
+        self._rebuild()
+        log.info("Documents reloaded: %s", self._documents.summary())
+        return True
 
     def set_error(self, message: str | None) -> None:
         self._error = message
@@ -52,6 +75,10 @@ class LiveConfig:
     @property
     def config(self) -> Config:
         return self._config
+
+    @property
+    def documents(self) -> Documents:
+        return self._documents
 
     @property
     def routes(self) -> RouteTable:
@@ -68,7 +95,7 @@ class LiveConfig:
 
 @dataclass
 class Deps:
-    source: LiveConfig
+    source: LiveState
     tunnel: TunnelSupervisor
     counters: Counters
     version: str
@@ -78,15 +105,6 @@ class Deps:
     @property
     def custom_css(self) -> str | None:
         return str(self.paths.custom_css) if self.paths.custom_css.is_file() else None
-
-
-class _TunnelView:
-    def __init__(self, supervisor: TunnelSupervisor) -> None:
-        self._supervisor = supervisor
-
-    @property
-    def status(self) -> TunnelStatus:
-        return self._supervisor.status
 
 
 class Application:
@@ -101,9 +119,11 @@ class Application:
                 ["TUNNEL_TOKEN is not set: the token of the Cloudflare Tunnel is required"]
             )
         config = load_config(self.paths)
-        if not config.routes:
-            log.warning("No routes in %s: every request will be a 404", self.paths.config_file)
-        live = LiveConfig(self.paths, config)
+        if not config.hosts:
+            log.warning(
+                'No host names in %s: every request will be "not found"', self.paths.config_file
+            )
+        live = LiveState(self.paths, config, DocumentStore(self.paths.routes_dir))
         watcher = ConfigWatcher(self.paths, config, on_change=live.update)
         counters = Counters(self.paths.counters_file)
         counters.load()
@@ -134,10 +154,11 @@ class Application:
             )
         )
         log.info(
-            "pdftunnel %s with cloudflared %s, serving %d route(s) on %s:%d, config %s",
+            "pdftunnel %s with cloudflared %s, %d host name(s), documents: %s; on %s:%d, config %s",
             __version__,
             cloudflared_version or "(unknown version)",
-            len(config.routes),
+            len(config.hosts),
+            live.documents.summary(),
             env.web_bind,
             env.web_port,
             self.paths.config_file,
@@ -148,6 +169,7 @@ class Application:
                 await asyncio.sleep(env.reload_seconds)
                 watcher.poll()
                 live.set_error(watcher.last_error)
+                live.poll_documents()
 
         async def flush() -> None:
             while True:

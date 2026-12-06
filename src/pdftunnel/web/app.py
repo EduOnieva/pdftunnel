@@ -1,4 +1,5 @@
-"""The ASGI application: a few fixed URLs of its own, then every other path is a route."""
+"""The ASGI application: a few fixed URLs of its own, then every other address is looked up among
+the documents of the request's host name."""
 
 import asyncio
 import logging
@@ -7,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
 from pdftunnel.access import HEADER, AccessDeniedError
-from pdftunnel.serve import ListingMatch, file_response
+from pdftunnel.serve import PRIVATE, ListingMatch, WithHeaders, document_headers, file_response
 from pdftunnel.web import api, health, pages
 from pdftunnel.web.middleware import HeadersAndAccessLog
 from pdftunnel.web.services import WebDeps
@@ -32,23 +33,24 @@ def create_app(deps: WebDeps) -> FastAPI:
     async def serve(request: Request, _path: str) -> Response:
         source = deps.source
         url_path = request.url.path
-        match = source.routes.match(url_path)
+        match = source.routes.match(request.headers.get("host"), url_path)
         if match is None:
-            if url_path == "/" and source.config.site.index:
-                return pages.index_page(deps)
             return pages.not_found()
-        if match.route.access and not await _access_granted(request, deps):
+        document = match.document
+        extra = document_headers(document)
+        if document.access and not await _access_granted(request, deps):
             return Response(
                 "Forbidden\n",
                 status_code=403,
                 media_type="text/plain; charset=utf-8",
-                headers={"cache-control": "private, no-store"},
+                headers={"cache-control": PRIVATE, **extra},
             )
         if isinstance(match, ListingMatch):
-            return pages.listing_page(deps, match.route, match.directory)
+            response = pages.listing_page(deps, document, match.directory)
+            return WithHeaders(response, extra) if extra else response
         # One open is one request without a Range: a PDF viewer then fetches pieces
         if request.method == "GET" and "range" not in request.headers:
-            deps.counters.hit(match.route.path)
+            deps.counters.hit(match.entry.id)
         return file_response(match, request, source.config.cache.max_age)
 
     app.add_middleware(HeadersAndAccessLog)

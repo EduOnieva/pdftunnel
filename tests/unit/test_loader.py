@@ -1,4 +1,5 @@
 import logging
+import os
 
 import pytest
 
@@ -6,6 +7,7 @@ from pdftunnel.config.loader import (
     EXAMPLE_TEXT,
     ConfigError,
     ConfigWatcher,
+    SettledFile,
     dump_config,
     ensure_config_files,
     load_config,
@@ -15,24 +17,34 @@ from pdftunnel.config.schema import Config
 from pdftunnel.paths import ConfigPaths
 
 VALID = """
+hosts:
+  - docs.example.com
+  - catalogue.example.org
+site:
+  language: es
+panel:
+  host: files.example.com
+"""
+
+V1 = """
 routes:
   - path: /
     file: catalogue.pdf
-  - path: /docs/
-    dir: docs
 site:
+  title: My files
   index: true
 """
 
 
 def test_example_parses_to_an_empty_config():
     config = parse_config_text(EXAMPLE_TEXT)
-    assert config.routes == [] and not config.site.index and not config.access.is_configured
+    assert config == Config()
 
 
 def test_valid_text():
     config = parse_config_text(VALID)
-    assert [r.path for r in config.routes] == ["/", "/docs/"]
+    assert config.hosts == ["docs.example.com", "catalogue.example.org"]
+    assert config.panel.host == "files.example.com"
 
 
 def test_empty_text_is_an_empty_config():
@@ -41,7 +53,7 @@ def test_empty_text_is_an_empty_config():
 
 def test_invalid_yaml():
     with pytest.raises(ConfigError, match="not valid YAML"):
-        parse_config_text("routes: [")
+        parse_config_text("hosts: [")
 
 
 def test_top_level_must_be_a_mapping():
@@ -49,26 +61,50 @@ def test_top_level_must_be_a_mapping():
         parse_config_text("- a\n- b\n")
 
 
-def test_errors_carry_their_path():
+def test_errors_carry_their_place():
     with pytest.raises(ConfigError) as info:
-        parse_config_text("routes:\n  - path: nope\n    file: a.pdf\n  - path: /b\n")
+        parse_config_text("hosts:\n  - docs.example.com\n  - https://x\npanel:\n  trash_days: -1\n")
     assert info.value.problems == [
-        "config.yaml: routes[0].path: must start with /",
-        "config.yaml: routes[1]: needs exactly one of file: or dir:",
+        "config.yaml: hosts[1]: must be a host name such as docs.example.com, without scheme, "
+        "port or path",
+        "config.yaml: panel.trash_days: Input should be greater than or equal to 0",
     ]
 
 
-def test_empty_access_keys_are_ignored():
-    config = parse_config_text("access:\n  team_domain:\n  audience:\n")
-    assert not config.access.is_configured
+def test_a_1x_file_gets_the_way_out():
+    with pytest.raises(ConfigError) as info:
+        parse_config_text(V1)
+    assert info.value.problems == [
+        'config.yaml: routes: moved to routes/<id>/route.yaml in 2.0; run "pdftunnel migrate"',
+        'config.yaml: site.index: moved to site/pages.yaml in 2.0; run "pdftunnel migrate"',
+        'config.yaml: site.title: moved to site/pages.yaml in 2.0; run "pdftunnel migrate"',
+    ]
 
 
-def test_ensure_config_files_writes_the_example_once(paths):
+def test_the_1x_example_file_is_refused_too():
+    # The 1.x example has `routes:` with every entry commented out
+    with pytest.raises(ConfigError, match="routes: moved"):
+        parse_config_text("routes:\n  # - path: /\nsite:\n  index: false\n")
+
+
+def test_moved_keys_and_other_problems_together():
+    with pytest.raises(ConfigError) as info:
+        parse_config_text("routes: []\nhosts: [nope/x]\n")
+    assert len(info.value.problems) == 2
+
+
+def test_empty_keys_are_ignored():
+    config = parse_config_text("hosts:\naccess:\n  team_domain:\n  audience:\npanel:\n  host:\n")
+    assert not config.access.is_configured and config.panel.host is None and config.hosts == []
+
+
+def test_ensure_config_files_writes_the_example_once(tmp_path):
+    paths = ConfigPaths(tmp_path)
     assert ensure_config_files(paths)
     assert paths.config_file.read_text() == EXAMPLE_TEXT
-    paths.config_file.write_text("site: {title: mine}\n")
+    paths.config_file.write_text("hosts: [docs.example.com]\n")
     assert not ensure_config_files(paths)
-    assert "mine" in paths.config_file.read_text()
+    assert "docs.example.com" in paths.config_file.read_text()
 
 
 def test_ensure_config_files_cannot_write(tmp_path, caplog):
@@ -78,68 +114,140 @@ def test_ensure_config_files_cannot_write(tmp_path, caplog):
     assert "Cannot write" in caplog.text
 
 
-def test_load_config_missing_file_is_empty(paths):
-    assert load_config(paths) == Config()
+def test_load_config_missing_file_is_empty(tmp_path):
+    assert load_config(ConfigPaths(tmp_path)) == Config()
 
 
-def test_load_config_reads_the_file(paths):
+def test_load_config_reads_the_file(tmp_path):
+    paths = ConfigPaths(tmp_path)
     paths.config_file.write_text(VALID)
-    assert len(load_config(paths).routes) == 2
+    assert len(load_config(paths).hosts) == 2
 
 
-def test_load_config_unreadable(paths):
+def test_load_config_unreadable(tmp_path):
+    paths = ConfigPaths(tmp_path)
     paths.config_file.mkdir()
+    with pytest.raises(ConfigError, match="cannot read"):
+        load_config(paths)
+    paths.config_file.rmdir()
+    paths.config_file.write_bytes(b"hosts: [\xff]\n")
     with pytest.raises(ConfigError, match="cannot read"):
         load_config(paths)
 
 
 def test_dump_round_trips():
     config = parse_config_text(VALID)
-    again = parse_config_text(dump_config(config))
-    assert again == config
+    assert parse_config_text(dump_config(config)) == config
+
+
+class TestSettledFile:
+    def test_a_change_is_taken_at_the_second_check(self, tmp_path):
+        file = tmp_path / "f.yaml"
+        file.write_text("a")
+        settled = SettledFile(file)
+        assert not settled.changed()
+        _write(file, "bb")
+        assert not settled.changed()  # first sight: wait
+        assert settled.changed()  # the same again: take it
+        assert not settled.changed()
+
+    def test_a_file_still_being_written_is_never_taken(self, tmp_path):
+        file = tmp_path / "f.yaml"
+        file.write_text("a")
+        settled = SettledFile(file)
+        for text in ("ab", "abc", "abcd"):
+            _write(file, text)
+            assert not settled.changed()
+        assert settled.changed()
+
+    def test_gone_for_one_check_changes_nothing(self, tmp_path):
+        file = tmp_path / "f.yaml"
+        file.write_text("a")
+        settled = SettledFile(file)
+        file.unlink()
+        assert not settled.changed()
+        file.write_text("a")
+        os.utime(file, ns=(0, settled._in_use[0]))  # type: ignore[index]
+        assert not settled.changed()  # back as it was: nothing to read
+        assert not settled.changed()
+
+    def test_gone_at_two_checks_is_taken(self, tmp_path):
+        file = tmp_path / "f.yaml"
+        file.write_text("a")
+        settled = SettledFile(file)
+        file.unlink()
+        assert not settled.changed()
+        assert settled.changed()
+
+    def test_a_file_that_arrives(self, tmp_path):
+        file = tmp_path / "f.yaml"
+        settled = SettledFile(file)
+        assert not settled.changed()
+        file.write_text("a")
+        assert not settled.changed()
+        assert settled.changed()
 
 
 class TestWatcher:
-    def test_reloads_on_change(self, paths):
+    def test_reloads_at_the_second_check(self, tmp_path):
+        paths = ConfigPaths(tmp_path)
         paths.config_file.write_text(VALID)
         seen: list[Config] = []
         watcher = ConfigWatcher(paths, load_config(paths), on_change=seen.append)
         assert not watcher.poll()
-        paths.config_file.write_text("site: {index: false}\n")
-        _touch_later(paths)
+        _write(paths.config_file, "hosts: [docs.example.com]\n")
+        assert not watcher.poll()
         assert watcher.poll()
-        assert watcher.config.routes == [] and seen and watcher.last_error is None
+        assert watcher.config.hosts == ["docs.example.com"] and seen
+        assert watcher.last_error is None
 
-    def test_broken_edit_keeps_the_previous_config(self, paths, caplog):
+    @pytest.mark.parametrize("cut", ["", "hosts:\n  - docs.exam", "hosts: [docs"])
+    def test_missing_empty_or_cut_at_one_check_changes_nothing(self, tmp_path, cut):
+        paths = ConfigPaths(tmp_path)
         paths.config_file.write_text(VALID)
         watcher = ConfigWatcher(paths, load_config(paths))
-        paths.config_file.write_text("routes: [{path: nope}]\n")
-        _touch_later(paths)
+        paths.config_file.unlink()
+        assert not watcher.poll()
+        _write(paths.config_file, cut)
+        assert not watcher.poll()
+        _write(paths.config_file, VALID + "# edited\n")
+        assert not watcher.poll()
+        assert watcher.poll()
+        assert len(watcher.config.hosts) == 2 and watcher.last_error is None
+
+    def test_broken_edit_keeps_the_previous_config(self, tmp_path, caplog):
+        paths = ConfigPaths(tmp_path)
+        paths.config_file.write_text(VALID)
+        watcher = ConfigWatcher(paths, load_config(paths))
+        _write(paths.config_file, "hosts: [https://nope]\n")
         with caplog.at_level(logging.ERROR):
             assert not watcher.poll()
+            assert not watcher.poll()
             assert not watcher.poll()  # same error: not logged again
-        assert len(watcher.config.routes) == 2
+        assert len(watcher.config.hosts) == 2
         error = watcher.last_error
-        assert error is not None and "must start with /" in error
+        assert error is not None and "must be a host name" in error
         assert caplog.text.count("not reloaded") == 1
-        paths.config_file.write_text(VALID)
-        _touch_later(paths, 2)
+        _write(paths.config_file, VALID)
         with caplog.at_level(logging.INFO):
+            assert not watcher.poll()
             assert watcher.poll()
         assert watcher.last_error is None
         assert "valid again" in caplog.text
 
-    def test_deleted_file_is_an_empty_config(self, paths):
+    def test_deleted_file_is_an_empty_config(self, tmp_path):
+        paths = ConfigPaths(tmp_path)
         paths.config_file.write_text(VALID)
         watcher = ConfigWatcher(paths, load_config(paths))
         paths.config_file.unlink()
+        assert not watcher.poll()
         assert watcher.poll()
-        assert watcher.config.routes == []
+        assert watcher.config.hosts == []
 
 
-def _touch_later(paths, seconds: int = 1) -> None:
-    """Advance the file's mtime so the poll sees a change even inside the same second."""
-    import os
-
-    stat = paths.config_file.stat()
-    os.utime(paths.config_file, ns=(stat.st_atime_ns, stat.st_mtime_ns + seconds * 10**9))
+def _write(file, text: str) -> None:
+    """Write and move the file's time on, so a check sees a change within the same second."""
+    before = file.stat().st_mtime_ns if file.exists() else 0
+    file.write_text(text)
+    stat = file.stat()
+    os.utime(file, ns=(stat.st_atime_ns, max(stat.st_mtime_ns, before) + 10**9))

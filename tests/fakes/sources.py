@@ -7,6 +7,7 @@ from pdftunnel.access import AccessVerifier
 from pdftunnel.config.schema import Config
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
+from pdftunnel.store import Documents, DocumentStore
 from pdftunnel.tunnel import TunnelState, TunnelStatus
 
 
@@ -29,18 +30,27 @@ class FakeTunnel:
 
 
 class FakeSource:
+    """The real store and table over the test folder, rebuilt on demand."""
+
     def __init__(
         self, paths: ConfigPaths, config: Config, verifier: AccessVerifier | None = None
     ) -> None:
         self.paths = paths
-        self.config = config
-        self.routes = RouteTable(config, paths.files_dir)
         self.verifier = verifier
         self.config_error: str | None = None
-
-    def reconfigure(self, config: Config) -> None:
         self.config = config
-        self.routes = RouteTable(config, self.paths.files_dir)
+        self.documents = Documents()
+        self.routes = RouteTable(paths.routes_dir, (), ())
+        self.reconfigure(config)
+
+    def reconfigure(self, config: Config | None = None) -> None:
+        """Take a new configuration, and what is on disk now."""
+        if config is not None:
+            self.config = config
+        store = DocumentStore(self.paths.routes_dir)
+        store.scan()
+        self.documents = store.resolve(self.config)
+        self.routes = RouteTable(self.paths.routes_dir, self.config.hosts, self.documents.entries)
 
 
 @dataclass

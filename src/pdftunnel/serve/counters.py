@@ -1,7 +1,8 @@
-"""Requests per route, kept across restarts.
+"""Requests per document id, kept across restarts.
 
 In memory while serving, written to `state/counters.json` every minute and at shutdown. A
-read-only `/config` loses nothing but the persistence, and says so once.
+read-only `/config` loses nothing but the persistence, and says so once. The counts of ids that
+no longer exist are kept: a document can come back from the trash.
 """
 
 import json
@@ -36,14 +37,14 @@ class Counters:
                     if isinstance(v, int) and not isinstance(v, bool)
                 }
 
-    def hit(self, route_path: str) -> None:
+    def hit(self, doc_id: str) -> None:
         with self._lock:
-            self._counts[route_path] = self._counts.get(route_path, 0) + 1
+            self._counts[doc_id] = self._counts.get(doc_id, 0) + 1
             self._dirty = True
 
-    def get(self, route_path: str) -> int:
+    def get(self, doc_id: str) -> int:
         with self._lock:
-            return self._counts.get(route_path, 0)
+            return self._counts.get(doc_id, 0)
 
     def snapshot(self) -> dict[str, int]:
         with self._lock:

@@ -1,4 +1,4 @@
-"""`/api/status`: the tunnel, the configuration and every route with its request count.
+"""`/api/status`: the tunnel, the configuration and every document with its request count.
 
 It names the published files, so it is not public: the caller shows `API_TOKEN` as a bearer
 token, or a Cloudflare Access login when Access is configured. Without a token configured
@@ -15,6 +15,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from pdftunnel.access import HEADER, AccessDeniedError
+from pdftunnel.serve import NO_STORE
+from pdftunnel.store import Entry
 from pdftunnel.web.services import WebDeps
 
 log = logging.getLogger(__name__)
@@ -46,32 +48,52 @@ def _iso(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp, UTC).isoformat(timespec="seconds")
 
 
+def _document(entry: Entry, deps: WebDeps, counts: dict[str, int]) -> dict[str, Any]:
+    document = entry.document
+    routes = deps.source.routes
+    item: dict[str, Any] = {
+        "id": entry.id,
+        "host": None,
+        "path": None,
+        "kind": None,
+        "enabled": None,
+        "listed": None,
+        "access": None,
+        "exists": None,
+        "size": None,
+        "modified": None,
+        "requests": counts.get(entry.id, 0),
+        "error": entry.problem,
+    }
+    if document is None:
+        return item  # route.yaml could not be read: nothing more is known
+    item.update(
+        host=document.host,
+        path=document.path,
+        kind="dir" if document.is_dir else "file",
+        enabled=document.enabled,
+        listed=document.listed,
+        access=document.access,
+    )
+    if document.is_dir:
+        folder = routes.folder_for(entry)
+        item["exists"] = folder is not None
+        item["files"] = len(routes.listing(folder)) if folder is not None else 0
+    else:
+        file = routes.file_for(entry)
+        item["exists"] = file is not None
+        if file is not None:
+            stat = file.stat()
+            item["size"] = stat.st_size
+            item["modified"] = _iso(stat.st_mtime)
+    return item
+
+
 def status_payload(deps: WebDeps) -> dict[str, Any]:
     source = deps.source
     tunnel = deps.tunnel.status
     counts = deps.counters.snapshot()
-    routes: list[dict[str, Any]] = []
-    for route in source.config.routes:
-        entry: dict[str, Any] = {
-            "path": route.path,
-            "kind": "dir" if route.is_dir else "file",
-            "target": route.dir if route.is_dir else route.file,
-            "listed": route.listed,
-            "access": route.access,
-            "requests": counts.get(route.path, 0),
-        }
-        if route.is_dir:
-            directory = source.routes.files_dir / (route.dir or "")
-            entry["exists"] = directory.is_dir()
-            entry["files"] = len(source.routes.listing(directory)) if directory.is_dir() else 0
-        else:
-            file = source.routes.file_for(route)
-            entry["exists"] = file is not None
-            if file is not None:
-                stat = file.stat()
-                entry["size"] = stat.st_size
-                entry["modified"] = _iso(stat.st_mtime)
-        routes.append(entry)
+    documents = source.documents
     return {
         "version": deps.version,
         "tunnel": {
@@ -88,19 +110,21 @@ def status_payload(deps: WebDeps) -> dict[str, Any]:
             ),
         },
         "config": {
-            "routes": len(source.config.routes),
-            "index": source.config.site.index,
+            "hosts": list(source.config.hosts),
+            "documents": len(documents.entries),
+            "broken": len(documents.broken),
+            "pages": [],
             "access_configured": source.config.access.is_configured,
             "error": source.config_error,
         },
-        "routes": routes,
+        "documents": [_document(entry, deps, counts) for entry in documents.entries],
     }
 
 
 def router(deps: WebDeps) -> APIRouter:
     api = APIRouter()
 
-    @api.get("/api/status", include_in_schema=False)
+    @api.api_route("/api/status", methods=["GET", "HEAD"], include_in_schema=False)
     async def status(request: Request) -> JSONResponse:
         if deps.api_token is None and deps.source.verifier is None:
             return JSONResponse({"detail": "Not Found"}, status_code=404)
@@ -108,8 +132,8 @@ def router(deps: WebDeps) -> APIRouter:
             return JSONResponse(
                 {"detail": "Unauthorized"},
                 status_code=401,
-                headers={"www-authenticate": "Bearer", "cache-control": "no-store"},
+                headers={"www-authenticate": "Bearer", "cache-control": NO_STORE},
             )
-        return JSONResponse(status_payload(deps), headers={"cache-control": "no-store"})
+        return JSONResponse(status_payload(deps), headers={"cache-control": NO_STORE})
 
     return api

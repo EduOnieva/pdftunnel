@@ -1,25 +1,43 @@
-"""The shape of `config.yaml`.
+"""The shape of `config.yaml` (the general settings) and of `route.yaml` (one document).
 
-A route maps a URL path to one file, or to a folder whose files are served under the path.
-Everything else in `/config/files` stays unreachable, so an old version left next to the
-published file is never served by accident.
+Each document lives in its own folder under `routes/` and belongs to one of the host names
+that `config.yaml` lists. Nothing in a document's folder but the file it names is served.
 """
 
 import re
+import unicodedata
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import Self
+from typing import Annotated, Any, Self
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
-# The application's own URLs. A route on one of them would be shadowed, so it is refused.
+# The application's own URLs. A document on one of them would be shadowed, so it is refused.
 RESERVED_PREFIXES = ("/healthz", "/api", "/_pdftunnel")
+ROUTE_FILE = "route.yaml"
 _FILENAME_FORBIDDEN = re.compile(r'[\x00-\x1f\x7f/\\"]')
+_HOST_NAME = re.compile(r"[a-z0-9.-]{1,253}")
+# Line breaks and control characters, including the Unicode ones a phone keyboard can send
+_NOT_ONE_LINE = frozenset({"Cc", "Zl", "Zp"})
 
 
 class Disposition(StrEnum):
     INLINE = "inline"  # the browser shows the PDF, with a download button of its own
     ATTACHMENT = "attachment"  # the browser saves it
+
+
+class Language(StrEnum):
+    EN = "en"
+    ES = "es"
 
 
 def normalise_url_path(raw: str, *, folder: bool) -> str:
@@ -39,35 +57,119 @@ def normalise_url_path(raw: str, *, folder: bool) -> str:
     return path
 
 
-def check_relative_file_path(raw: str) -> str:
-    """A path under `files/`: relative, no `..`, no dotfiles (they are never served)."""
+def check_host_name(raw: str) -> str:
+    """A public host name as a browser sends it: lower case, ASCII, no scheme, port or path."""
+    # Checked before lower(): a few non-ASCII letters lower-case into ASCII ones
+    if not raw.isascii():
+        raise ValueError(
+            "write a name with other letters in its ASCII form (xn--...), as a browser sends it"
+        )
+    host = raw.strip().lower()
+    if not _HOST_NAME.fullmatch(host):
+        raise ValueError(
+            "must be a host name such as docs.example.com, without scheme, port or path"
+        )
+    return host
+
+
+def split_panel_host(raw: str) -> tuple[str, int | None]:
+    """`files.example.com` or `localhost:8081`: the name and the port, if one is given."""
+    name, sep, port = raw.rpartition(":")
+    if not sep or not port.isdigit():
+        return check_host_name(raw), None
+    if not 1 <= int(port) <= 65535:
+        raise ValueError("the port after : must be a number from 1 to 65535")
+    return check_host_name(name), int(port)
+
+
+def check_one_line(value: str, *, longest: int) -> str:
+    """A text shown to people: one line, no control characters, 1 to `longest` characters."""
+    text = value.strip()
+    if any(unicodedata.category(char) in _NOT_ONE_LINE for char in text):
+        raise ValueError("must be one line without control characters")
+    if not 1 <= len(text) <= longest:
+        raise ValueError(f"must have 1 to {longest} characters")
+    return text
+
+
+def check_https_url(value: str, *, longest: int = 500) -> str:
+    """An address to another site: https, a host, no white space."""
+    if len(value) > longest:
+        raise ValueError(f"must have at most {longest} characters")
+    if any(char.isspace() or unicodedata.category(char) == "Cc" for char in value):
+        raise ValueError("must not contain white space or control characters")
+    if not value.startswith("https://"):
+        raise ValueError("must start with https://")
+    try:
+        host = urlsplit(value).hostname
+    except ValueError as exc:
+        raise ValueError(f"is not a valid address: {exc}") from exc
+    if not host:
+        raise ValueError("must have a host name after https://")
+    return value
+
+
+def check_name_in_folder(raw: str) -> str:
+    """A file or folder name inside the document's own folder: one plain name, no dotfile."""
     if not raw or raw.strip() != raw:
         raise ValueError("must not be empty or have surrounding spaces")
-    pure = PurePosixPath(raw)
-    if pure.is_absolute() or "\\" in raw or "\x00" in raw:
-        raise ValueError("must be a relative path under files/")
-    for part in pure.parts:
-        if part in (".", "..") or part.startswith("."):
-            raise ValueError("must not contain . or .. segments or dotfiles")
-    return str(pure)
+    if "/" in raw or "\\" in raw:
+        raise ValueError("must be a plain name in the document's folder, without a slash")
+    if raw.startswith("."):
+        raise ValueError("must not start with a dot")
+    if any(unicodedata.category(char) == "Cc" for char in raw):
+        raise ValueError("must not contain control characters")
+    return raw
 
 
-class Route(BaseModel):
-    """One published URL."""
+def _as_utc(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    # YAML turns an unquoted time into a datetime and leaves a quoted one as text
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, str):
+        try:
+            moment = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError('must be a time such as "2026-12-03T10:12:00Z"') from exc
+    else:
+        raise ValueError('must be a time such as "2026-12-03T10:12:00Z"')
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
+
+
+HostName = Annotated[str, AfterValidator(check_host_name)]
+
+
+class Document(BaseModel):
+    """One published document: the contents of `routes/<id>/route.yaml`."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    path: str = Field(description="URL path, e.g. / or /catalogue or /docs/")
-    file: str | None = Field(None, description="A file under files/, served at `path`")
-    dir: str | None = Field(None, description="A folder under files/, served under `path`")
+    host: str = Field(description="One of the host names in config.yaml")
+    path: str = Field(description="The address under that host, e.g. /price-list or /docs/")
+    file: str | None = Field(None, description="The file in this folder, served at `path`")
+    dir: str | None = Field(None, description="A folder in this folder, served under `path`")
+    listing: bool = Field(False, description="Folder documents: list the files at `path`")
     filename: str | None = Field(
         None, description="Name the browser shows and saves; default: the file's own name"
     )
     disposition: Disposition = Disposition.INLINE
-    listing: bool = Field(False, description="Folder routes: list the files at `path`")
-    listed: bool = Field(True, description="Show on the index page when it is enabled")
+    title: str | None = Field(None, description="The label in the panel and on the list page")
+    description: str | None = Field(None, description="One line under the title")
+    video: str | None = Field(None, description="An https:// link on the document's card")
+    listed: bool = Field(False, description="On the list page, open to search engines")
+    enabled: bool = Field(True, description="false: not found, nothing deleted")
     access: bool = Field(False, description="Require a Cloudflare Access login")
-    title: str | None = Field(None, description="Label on the index page; default: the path")
+    created: datetime | None = None
+    updated: datetime | None = None
+
+    @field_validator("host")
+    @classmethod
+    def valid_host(cls, value: str) -> str:
+        return check_host_name(value)
 
     @field_validator("path")
     @classmethod
@@ -77,10 +179,21 @@ class Route(BaseModel):
             raise ValueError(f"{path} is reserved by pdftunnel")
         return path
 
-    @field_validator("file", "dir")
+    @field_validator("file")
     @classmethod
-    def relative_under_files(cls, value: str | None) -> str | None:
-        return None if value is None else check_relative_file_path(value)
+    def plain_file(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        check_name_in_folder(value)
+        # The settings file sits in the same folder; it is not a document's file
+        if value == ROUTE_FILE:
+            raise ValueError(f"must not be {ROUTE_FILE}")
+        return value
+
+    @field_validator("dir")
+    @classmethod
+    def plain_dir(cls, value: str | None) -> str | None:
+        return None if value is None else check_name_in_folder(value)
 
     @field_validator("filename")
     @classmethod
@@ -93,13 +206,38 @@ class Route(BaseModel):
             )
         return value.strip()
 
+    @field_validator("title")
+    @classmethod
+    def one_line_title(cls, value: str | None) -> str | None:
+        return None if value is None else check_one_line(value, longest=120)
+
+    @field_validator("description")
+    @classmethod
+    def one_line_description(cls, value: str | None) -> str | None:
+        # An empty line means "no description", as an emptied field in the panel does
+        if value is None or not value.strip():
+            return None
+        return check_one_line(value, longest=200)
+
+    @field_validator("video")
+    @classmethod
+    def video_address(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return check_https_url(value)
+
+    @field_validator("created", "updated", mode="before")
+    @classmethod
+    def utc_time(cls, value: Any) -> datetime | None:
+        return _as_utc(value)
+
     @model_validator(mode="after")
     def one_target(self) -> Self:
         if (self.file is None) == (self.dir is None):
             raise ValueError("needs exactly one of file: or dir:")
         if self.file is not None and self.listing:
-            raise ValueError("listing: applies to dir: routes only")
-        # Validators may run again when the route is embedded in a Config; stay idempotent
+            raise ValueError("listing: applies to dir: documents only")
+        # Validators may run again on a copy; stay idempotent
         if self.is_dir and not self.path.endswith("/"):
             object.__setattr__(self, "path", self.path + "/")
         return self
@@ -120,8 +258,7 @@ class Route(BaseModel):
 class SiteConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    title: str = "pdftunnel"
-    index: bool = Field(False, description="A page at / listing the routes marked listed")
+    language: Language = Field(Language.EN, description="The language of the public pages")
 
 
 class CacheConfig(BaseModel):
@@ -131,7 +268,7 @@ class CacheConfig(BaseModel):
 
 
 class AccessConfig(BaseModel):
-    """The Cloudflare Access application that protects routes with `access: true`."""
+    """The Cloudflare Access application that protects documents with `access: true`."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -165,27 +302,43 @@ class AccessConfig(BaseModel):
         return f"https://{self.team_domain}/cdn-cgi/access/certs"
 
 
+class PanelConfig(BaseModel):
+    """Read by `pdftunnel admin` only, and checked by every command."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    host: str | None = Field(None, description="The one name the panel answers to")
+    language: Language = Field(Language.ES, description="The language the panel opens in")
+    upload_max_mb: int = Field(100, ge=1, le=2000)
+    trash_days: int = Field(30, ge=0, le=365, description="0: delete at once")
+    session_days: int = Field(7, ge=1, le=90)
+
+    @field_validator("host")
+    @classmethod
+    def panel_host(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        name, port = split_panel_host(value.strip())
+        return name if port is None else f"{name}:{port}"
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    routes: list[Route] = Field(default_factory=list)
+    hosts: list[HostName] = Field(default_factory=list, description="The public host names")
     site: SiteConfig = Field(default_factory=SiteConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
     access: AccessConfig = Field(default_factory=AccessConfig)
+    panel: PanelConfig = Field(default_factory=PanelConfig)
 
     @model_validator(mode="after")
-    def consistent(self) -> Self:
-        seen: set[str] = set()
-        for route in self.routes:
-            if route.path in seen:
-                raise ValueError(f"routes: path {route.path} is configured twice")
-            seen.add(route.path)
-        if any(r.access for r in self.routes) and not self.access.is_configured:
-            raise ValueError(
-                "access: team_domain and audience are required when a route has access: true"
-            )
+    def panel_is_not_public(self) -> Self:
+        if self.panel.host is not None:
+            name, _ = split_panel_host(self.panel.host)
+            if name in self.hosts:
+                raise ValueError("panel.host: must not be one of hosts:")
         return self
 
     @property
-    def listed_routes(self) -> list[Route]:
-        return [r for r in self.routes if r.listed]
+    def host_set(self) -> frozenset[str]:
+        return frozenset(self.hosts)

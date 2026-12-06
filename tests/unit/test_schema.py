@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import pytest
 from pydantic import ValidationError
 
@@ -5,10 +7,20 @@ from pdftunnel.config.schema import (
     AccessConfig,
     Config,
     Disposition,
-    Route,
-    check_relative_file_path,
+    Document,
+    Language,
+    PanelConfig,
+    check_host_name,
+    check_https_url,
     normalise_url_path,
+    split_panel_host,
 )
+
+HOST = "docs.example.com"
+
+
+def doc(**fields) -> Document:
+    return Document(**{"host": HOST, "path": "/a", "file": "a.pdf", **fields})
 
 
 class TestNormaliseUrlPath:
@@ -19,76 +31,212 @@ class TestNormaliseUrlPath:
 
     def test_folder_gets_trailing_slash(self):
         assert normalise_url_path("/docs", folder=True) == "/docs/"
-        assert normalise_url_path("/docs/", folder=True) == "/docs/"
         assert normalise_url_path("/", folder=True) == "/"
 
-    @pytest.mark.parametrize("raw", ["docs", "/a//b", "/a/../b", "/a/./b", "/a?x=1", "/a#b"])
+    @pytest.mark.parametrize(
+        "raw", ["docs", "/a//b", "/a/../b", "/a/./b", "/a?x=1", "/a#b", "/a\x00"]
+    )
     def test_rejects(self, raw):
         with pytest.raises(ValueError):
             normalise_url_path(raw, folder=False)
 
 
-class TestRelativeFilePath:
-    def test_accepts_nested(self):
-        assert check_relative_file_path("docs/sub/a.pdf") == "docs/sub/a.pdf"
-        assert check_relative_file_path("./a.pdf") == "a.pdf"
+class TestHostName:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("docs.example.com", "docs.example.com"),
+            ("Docs.Example.COM", "docs.example.com"),
+            ("localhost", "localhost"),
+            ("127.0.0.1", "127.0.0.1"),
+            ("xn--caf-dma.example", "xn--caf-dma.example"),
+            ("a" * 253, "a" * 253),
+        ],
+    )
+    def test_accepts(self, raw, expected):
+        assert check_host_name(raw) == expected
 
     @pytest.mark.parametrize(
-        "raw", ["", " a.pdf", "/etc/passwd", "../x.pdf", "a/../b", ".hidden", "d/.h/x"]
+        "raw",
+        [
+            "",
+            "https://docs.example.com",
+            "docs.example.com:8080",
+            "docs.example.com/x",
+            "*.example.com",
+            "docs example.com",
+            "docs_example.com",
+            "a" * 254,
+            "[::1]",
+        ],
     )
     def test_rejects(self, raw):
-        with pytest.raises(ValueError):
-            check_relative_file_path(raw)
+        with pytest.raises(ValueError, match="must be a host name"):
+            check_host_name(raw)
+
+    @pytest.mark.parametrize("raw", ["café.example", "\u212aelvin.example", "docs.example.cöm"])
+    def test_other_letters_ask_for_the_ascii_form(self, raw):
+        # U+212A, the Kelvin sign, lower-cases to an ASCII "k": it must not slip through
+        with pytest.raises(ValueError, match=r"ASCII form \(xn--"):
+            check_host_name(raw)
 
 
-class TestRoute:
-    def test_file_route_defaults(self):
-        route = Route(path="/catalogue/", file="catalogue.pdf")
-        assert route.path == "/catalogue"
-        assert not route.is_dir
-        assert route.disposition is Disposition.INLINE
-        assert route.listed and not route.access and not route.listing
-        assert route.label == "catalogue.pdf"
+class TestPanelHost:
+    def test_with_and_without_port(self):
+        assert split_panel_host("files.example.com") == ("files.example.com", None)
+        assert split_panel_host("localhost:8081") == ("localhost", 8081)
+        assert PanelConfig(host="Files.Example.com").host == "files.example.com"
+        assert PanelConfig(host="LOCALHOST:8081").host == "localhost:8081"
 
-    def test_dir_route_gets_slash(self):
-        route = Route(path="/docs", dir="docs")
-        assert route.path == "/docs/"
-        assert route.is_dir
-        assert route.label == "/docs/"
+    @pytest.mark.parametrize("raw", ["localhost:0", "localhost:65536"])
+    def test_bad_port(self, raw):
+        with pytest.raises(ValidationError, match="port"):
+            PanelConfig(host=raw)
+
+    @pytest.mark.parametrize(
+        "raw", ["https://files.example.com", "localhost:x", "a:", "files.example.com/panel"]
+    )
+    def test_bad_name(self, raw):
+        with pytest.raises(ValidationError, match="must be a host name"):
+            PanelConfig(host=raw)
+
+
+class TestHttpsUrl:
+    @pytest.mark.parametrize(
+        "url", ["https://video.example/watch/abc", "https://video.example:8443/x?a=b#c"]
+    )
+    def test_accepts(self, url):
+        assert check_https_url(url) == url
+
+    @pytest.mark.parametrize(
+        ("url", "reason"),
+        [
+            ("http://video.example/x", "must start with https://"),
+            ("javascript:alert(1)", "must start with https://"),
+            ("HTTPS://video.example/x", "must start with https://"),
+            ("https://", "must have a host name"),
+            ("https:///x", "must have a host name"),
+            ("https://video.example/a b", "white space"),
+            ("https://video.example/a\tb", "white space"),
+            ("https://video.example/\x00", "white space or control"),
+            ("https://" + "a" * 500, "at most 500"),
+            ("https://[::1/x", "not a valid address"),
+        ],
+    )
+    def test_rejects(self, url, reason):
+        with pytest.raises(ValueError, match=reason):
+            check_https_url(url)
+
+
+class TestDocument:
+    def test_file_document_defaults(self):
+        document = doc(path="/catalogue/")
+        assert document.path == "/catalogue" and not document.is_dir
+        assert document.disposition is Disposition.INLINE
+        assert not document.listed and document.enabled and not document.access
+        assert not document.listing and document.created is None
+        assert document.label == "a.pdf"
+
+    def test_folder_document_gets_slash(self):
+        document = Document(host=HOST, path="/docs", dir="files")
+        assert document.path == "/docs/" and document.is_dir and document.label == "/docs/"
 
     def test_labels(self):
-        assert Route(path="/", file="a.pdf", filename="Nice.pdf").label == "Nice.pdf"
-        assert Route(path="/", file="a.pdf", filename="Nice.pdf", title="T").label == "T"
+        assert doc(filename="Nice.pdf").label == "Nice.pdf"
+        assert doc(filename="Nice.pdf", title="T").label == "T"
+
+    def test_host_is_lower_cased_and_checked(self):
+        assert doc(host="DOCS.example.com").host == HOST
+        with pytest.raises(ValidationError, match="host"):
+            doc(host="https://docs.example.com")
 
     def test_needs_exactly_one_target(self):
         with pytest.raises(ValidationError, match="exactly one"):
-            Route(path="/")
+            Document(host=HOST, path="/")
         with pytest.raises(ValidationError, match="exactly one"):
-            Route(path="/", file="a.pdf", dir="docs")
+            doc(dir="files")
 
-    def test_listing_only_for_dirs(self):
+    def test_listing_only_for_folders(self):
         with pytest.raises(ValidationError, match="listing"):
-            Route(path="/", file="a.pdf", listing=True)
+            doc(listing=True)
 
     @pytest.mark.parametrize("path", ["/healthz", "/api", "/api/status", "/_pdftunnel/x"])
     def test_reserved_paths(self, path):
         with pytest.raises(ValidationError, match="reserved"):
-            Route(path=path, file="a.pdf")
+            doc(path=path)
 
     def test_reserved_prefix_is_not_a_substring_match(self):
-        assert Route(path="/apiary", file="a.pdf").path == "/apiary"
+        assert doc(path="/apiary").path == "/apiary"
+
+    @pytest.mark.parametrize(
+        "name",
+        ["", " a.pdf", "a/b.pdf", "../a.pdf", "..", ".", ".hidden.pdf", "a\\b.pdf", "a\x00.pdf"],
+    )
+    def test_bad_file_names(self, name):
+        with pytest.raises(ValidationError, match="file"):
+            doc(file=name)
+
+    def test_route_yaml_is_not_a_file(self):
+        with pytest.raises(ValidationError, match=r"must not be route\.yaml"):
+            doc(file="route.yaml")
+
+    @pytest.mark.parametrize("name", ["files", "docs 2027", "my-files"])
+    def test_good_dir_names(self, name):
+        assert Document(host=HOST, path="/d/", dir=name).dir == name
+
+    @pytest.mark.parametrize("name", ["", "a/b", ".files", "..", "a\nb"])
+    def test_bad_dir_names(self, name):
+        with pytest.raises(ValidationError, match="dir"):
+            Document(host=HOST, path="/d/", dir=name)
 
     @pytest.mark.parametrize("name", ["", " ", "a/b.pdf", 'a"b', "a\\b", "a\nb"])
     def test_bad_filename(self, name):
         with pytest.raises(ValidationError, match="plain file name"):
-            Route(path="/", file="a.pdf", filename=name)
+            doc(filename=name)
 
     def test_filename_is_stripped(self):
-        assert Route(path="/", file="a.pdf", filename=" Catálogo.pdf ").filename == "Catálogo.pdf"
+        assert doc(filename=" Catálogo.pdf ").filename == "Catálogo.pdf"
+
+    def test_title(self):
+        assert doc(title="  Price list ").title == "Price list"
+        assert doc(title="x" * 120).title == "x" * 120
+        for bad in ("", "  ", "x" * 121, "a\nb", "a\u2028b", "a\x85b", "a\x07b"):
+            with pytest.raises(ValidationError, match="title"):
+                doc(title=bad)
+
+    def test_description(self):
+        assert doc(description="Valid until June.").description == "Valid until June."
+        assert doc(description="").description is None
+        assert doc(description="d" * 200).description == "d" * 200
+        for bad in ("d" * 201, "a\nb"):
+            with pytest.raises(ValidationError, match="description"):
+                doc(description=bad)
+
+    def test_video(self):
+        url = "https://video.example/watch/abc"
+        assert doc(video=url).video == url
+        assert doc(video=" ").video is None
+        for bad in ("http://video.example/x", "javascript:alert(1)", "https://"):
+            with pytest.raises(ValidationError, match="video"):
+                doc(video=bad)
+
+    def test_times(self):
+        expected = datetime(2026, 12, 3, 10, 12, tzinfo=UTC)
+        assert doc(created="2026-12-03T10:12:00Z").created == expected
+        assert doc(created=expected).created == expected
+        assert doc(created=datetime(2026, 12, 3, 10, 12)).created == expected  # naive: UTC
+        assert doc(created="2026-12-03T11:12:00+01:00").created == expected
+        for bad in ("yesterday", 12, datetime(2026, 12, 3).date()):
+            with pytest.raises(ValidationError, match="must be a time"):
+                doc(created=bad)
 
     def test_unknown_key_is_an_error(self):
         with pytest.raises(ValidationError, match="Extra inputs"):
-            Route.model_validate({"path": "/", "file": "a.pdf", "flie": "typo"})
+            Document.model_validate({"host": HOST, "path": "/", "file": "a.pdf", "flie": "x"})
+
+    def test_frozen(self):
+        with pytest.raises(ValidationError):
+            doc().enabled = False  # type: ignore[misc]
 
 
 class TestAccessConfig:
@@ -102,12 +250,6 @@ class TestAccessConfig:
         assert access.certs_url.endswith("/cdn-cgi/access/certs")
         assert access.is_configured
 
-    def test_url_is_stripped(self):
-        assert (
-            AccessConfig(team_domain="https://t.cloudflareaccess.com/").team_domain
-            == "t.cloudflareaccess.com"
-        )
-
     @pytest.mark.parametrize("raw", ["", "  ", "bad domain", "x/y"])
     def test_rejects(self, raw):
         with pytest.raises(ValidationError):
@@ -117,27 +259,61 @@ class TestAccessConfig:
 class TestConfig:
     def test_empty(self):
         config = Config()
-        assert config.routes == [] and not config.site.index and config.cache.max_age == 300
+        assert config.hosts == [] and config.host_set == frozenset()
+        assert config.site.language is Language.EN and config.cache.max_age == 300
+        panel = config.panel
+        assert panel.host is None and panel.language is Language.ES
+        assert (panel.upload_max_mb, panel.trash_days, panel.session_days) == (100, 30, 7)
 
-    def test_duplicate_paths(self):
-        with pytest.raises(ValidationError, match="configured twice"):
-            Config(routes=[Route(path="/a", file="a.pdf"), Route(path="/a/", file="b.pdf")])
+    def test_hosts(self):
+        config = Config(hosts=["Docs.Example.com", "catalogue.example.org"])
+        assert config.hosts == ["docs.example.com", "catalogue.example.org"]
+        assert "docs.example.com" in config.host_set
 
-    def test_access_route_needs_access_config(self):
-        with pytest.raises(ValidationError, match="team_domain and audience"):
-            Config(routes=[Route(path="/a", file="a.pdf", access=True)])
-        config = Config(
-            routes=[Route(path="/a", file="a.pdf", access=True)],
-            access=AccessConfig(team_domain="t", audience="aud"),
-        )
-        assert config.routes[0].access
+    def test_a_bad_host_has_its_position(self):
+        with pytest.raises(ValidationError) as info:
+            Config.model_validate({"hosts": ["docs.example.com", "https://x.example.com"]})
+        assert info.value.errors()[0]["loc"] == ("hosts", 1)
 
-    def test_listed_routes(self):
-        config = Config(
-            routes=[Route(path="/a", file="a.pdf"), Route(path="/b", file="b.pdf", listed=False)]
-        )
-        assert [r.path for r in config.listed_routes] == ["/a"]
+    def test_languages(self):
+        config = Config.model_validate({"site": {"language": "es"}, "panel": {"language": "en"}})
+        assert config.site.language is Language.ES and config.panel.language is Language.EN
+        with pytest.raises(ValidationError):
+            Config.model_validate({"site": {"language": "fr"}})
+
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("upload_max_mb", 0),
+            ("upload_max_mb", 2001),
+            ("trash_days", -1),
+            ("trash_days", 366),
+            ("session_days", 0),
+            ("session_days", 91),
+        ],
+    )
+    def test_panel_bounds(self, key, value):
+        with pytest.raises(ValidationError, match=key):
+            Config.model_validate({"panel": {key: value}})
+
+    @pytest.mark.parametrize(
+        ("key", "value"), [("upload_max_mb", 2000), ("trash_days", 0), ("session_days", 90)]
+    )
+    def test_panel_edges(self, key, value):
+        assert getattr(Config.model_validate({"panel": {key: value}}).panel, key) == value
+
+    @pytest.mark.parametrize("panel_host", ["docs.example.com", "docs.example.com:8443"])
+    def test_panel_host_must_not_be_public(self, panel_host):
+        with pytest.raises(ValidationError, match=r"panel\.host: must not be one of hosts:"):
+            Config.model_validate({"hosts": [HOST], "panel": {"host": panel_host}})
 
     def test_negative_max_age(self):
         with pytest.raises(ValidationError):
             Config.model_validate({"cache": {"max_age": -1}})
+
+    @pytest.mark.parametrize(
+        "data", [{"site": {"title": "x"}}, {"routes": []}, {"panel": {"hots": "x"}}]
+    )
+    def test_unknown_keys(self, data):
+        with pytest.raises(ValidationError, match="Extra inputs"):
+            Config.model_validate(data)

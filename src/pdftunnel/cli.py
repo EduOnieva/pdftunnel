@@ -1,6 +1,7 @@
 """Command-line entry point.
 
-`run` is what the container executes; the other subcommands help configure and check it.
+`run` is what the container executes; the other subcommands help configure and check it, and
+only read.
 """
 
 import argparse
@@ -18,6 +19,7 @@ from pdftunnel import __version__
 from pdftunnel.app import Application, WebStartError
 from pdftunnel.config import (
     EXAMPLE_TEXT,
+    Config,
     ConfigError,
     EnvSettings,
     dump_config,
@@ -27,11 +29,15 @@ from pdftunnel.config import (
 )
 from pdftunnel.logging_setup import configure_logging
 from pdftunnel.paths import ConfigPaths
-from pdftunnel.serve import RouteTable
+from pdftunnel.serve import Counters, RouteTable
+from pdftunnel.store import Documents, DocumentStore, Entry
 
 EXIT_CONFIG_ERROR = 2
 EXIT_START_ERROR = 3
 TOKEN_ALPHABET = string.ascii_lowercase + string.digits
+
+
+PRINTS_ADDRESSES = "Careful: it prints every address, the secret ones too."
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -41,13 +47,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command")
-    commands.add_parser("run", help="serve the routes and run the tunnel (the container default)")
-    commands.add_parser("check-config", help="validate config.yaml and list the routes")
-    commands.add_parser("print-config", help="print the effective configuration as YAML")
+    commands.add_parser(
+        "run", help="serve the documents and run the tunnel (the container default)"
+    )
+    check_help = f"validate config.yaml and every document, and list them. {PRINTS_ADDRESSES}"
+    commands.add_parser("check-config", help=check_help, description=check_help)
+    list_help = f"the documents as a table. {PRINTS_ADDRESSES}"
+    commands.add_parser("list", help=list_help, description=list_help)
+    commands.add_parser("print-config", help="print the general settings as YAML")
     commands.add_parser("print-example-config", help="print the commented example config.yaml")
     commands.add_parser("healthcheck", help="exit 0 when the local server reports healthy")
-    token = commands.add_parser("token", help="print a random token for a secret link")
-    token.add_argument("--length", type=int, default=12, help="characters (default 12)")
+    token = commands.add_parser("token", help="print a random token for a secret address")
+    token.add_argument("--length", type=int, default=22, help="characters (default 22)")
     return parser
 
 
@@ -84,41 +95,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     configure_logging(env.log_level)
     paths = ConfigPaths(config_dir=env.config_dir)
-    for problem in paths.ensure():
-        print(f"Warning: {problem}", file=sys.stderr)
-    ensure_config_files(paths)
+    if args.command == "run":
+        # Only `run` writes: its state, and the example on a first start. The other commands read
+        for problem in paths.ensure(paths.state_dir):
+            print(f"Warning: {problem}", file=sys.stderr)
+        ensure_config_files(paths)
     try:
         config = load_config(paths)
     except ConfigError as exc:
         return _report(exc)
 
     if args.command == "check-config":
-        table = RouteTable(config, paths.files_dir)
-        missing = [r.path for r in config.routes if not r.is_dir and table.file_for(r) is None]
-        missing += [
-            r.path
-            for r in config.routes
-            if r.is_dir and not (paths.files_dir / (r.dir or "")).is_dir()
-        ]
-        summary = f"OK: {len(config.routes)} route(s)"
-        if missing:
-            summary += f", {len(missing)} with a missing file or folder: {', '.join(missing)}"
-        if config.site.index:
-            summary += ", index page on"
-        if config.access.is_configured:
-            summary += f", Cloudflare Access via {config.access.team_domain}"
-        if env.tunnel_token is None:
-            summary += "; TUNNEL_TOKEN is not set, `run` would refuse to start"
-        print(summary)
-        for route in config.routes:
-            target = f"{route.dir}/" if route.is_dir else route.file
-            flags = [
-                f for f, on in (("access", route.access), ("unlisted", not route.listed)) if on
-            ]
-            print(
-                f"  {route.path}  ->  files/{target}" + (f"  [{', '.join(flags)}]" if flags else "")
-            )
-        return 0
+        return check_config(env, paths, config)
+    if args.command == "list":
+        return list_documents(paths, config)
     if args.command == "print-config":
         print(dump_config(config), end="")
         return 0
@@ -129,6 +119,94 @@ def main(argv: Sequence[str] | None = None) -> int:
     except WebStartError as exc:
         print(f"Cannot start: {exc}", file=sys.stderr)
         return EXIT_START_ERROR
+
+
+def _read_documents(paths: ConfigPaths, config: Config) -> tuple[Documents, RouteTable]:
+    store = DocumentStore(paths.routes_dir)
+    store.scan()
+    documents = store.resolve(config)
+    return documents, RouteTable(paths.routes_dir, config.hosts, documents.entries)
+
+
+def _flags(entry: Entry, table: RouteTable) -> list[str]:
+    document = entry.document
+    if document is None:
+        return [f"broken: {entry.problem}"]
+    flags = [
+        name
+        for name, on in (
+            ("off", not document.enabled),
+            ("unlisted", not document.listed),
+            ("access", document.access),
+        )
+        if on
+    ]
+    if document.is_dir:
+        if table.folder_for(entry) is None:
+            flags.append("folder missing")
+        if document.listed and not document.listing:
+            flags.append("warning: listed without listing, so it is on no list page")
+    elif table.file_for(entry) is None:
+        flags.append("file missing")
+    if entry.problem is not None:
+        flags.append(f"broken: {entry.problem}")
+    return flags
+
+
+def check_config(env: EnvSettings, paths: ConfigPaths, config: Config) -> int:
+    """Exit 0 even with broken documents: they are listed, and `run` serves the others."""
+    documents, table = _read_documents(paths, config)
+    summary = (
+        f"OK: {len(config.hosts)} host name(s), {len(documents.entries)} document(s): "
+        f"{documents.summary()}"
+    )
+    if config.access.is_configured:
+        summary += f", Cloudflare Access via {config.access.team_domain}"
+    print(summary)
+    if not config.hosts:
+        print('  No host names in config.yaml: every request is "not found"')
+    for entry in documents.entries:
+        document = entry.document
+        if document is None:
+            line = f"  {entry.id}"
+        else:
+            target = f"{document.dir}/" if document.is_dir else document.file
+            line = f"  {entry.id}  {document.host}{document.path}  ->  {target}"
+        flags = _flags(entry, table)
+        print(line + (f"  [{', '.join(flags)}]" if flags else ""))
+    if env.tunnel_token is None:
+        print("run would refuse to start: TUNNEL_TOKEN is not set")
+    if config.panel.host is None:
+        print("admin would refuse to start: panel.host is not set in config.yaml")
+    return 0
+
+
+def list_documents(paths: ConfigPaths, config: Config) -> int:
+    documents, _ = _read_documents(paths, config)
+    counters = Counters(paths.counters_file)
+    counters.load()
+    rows = [("ID", "ADDRESS", "STATE", "KIND", "OPENS")]
+    for entry in documents.entries:
+        document = entry.document
+        if entry.broken:
+            state = "broken"
+        else:
+            state = "on" if document is not None and document.enabled else "off"
+        rows.append(
+            (
+                entry.id,
+                f"{document.host}{document.path}" if document else "-",
+                state,
+                ("dir" if document.is_dir else "file") if document else "-",
+                str(counters.get(entry.id)),
+            )
+        )
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        print(
+            "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
+        )
+    return 0
 
 
 def healthcheck(port: int) -> int:

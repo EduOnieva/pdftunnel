@@ -4,16 +4,21 @@ import logging
 import os
 import signal
 import socket
+import time
+from collections.abc import Awaitable, Callable
 
 import httpx
 import pytest
 
-from pdftunnel.app import Application, LiveConfig
+from pdftunnel.app import Application, LiveState
 from pdftunnel.config import EnvSettings, parse_config_text
-from pdftunnel.config.schema import AccessConfig, Config, Route
-from tests.conftest import FAKES_BIN
+from pdftunnel.config.schema import AccessConfig, Config
+from pdftunnel.store import DocumentStore
+from tests.conftest import FAKES_BIN, HOST, OTHER, PDF, get_entry, write_document
 
 pytestmark = pytest.mark.usefixtures("clean_env")
+
+BOTH = Config(hosts=[HOST, OTHER], access=AccessConfig(team_domain="t", audience="aud"))
 
 
 def free_port() -> int:
@@ -24,35 +29,60 @@ def free_port() -> int:
     return port
 
 
-WITH_ACCESS = Config(
-    routes=[Route(path="/a", file="catalogue.pdf", access=True)],
-    access=AccessConfig(team_domain="t", audience="aud"),
-)
+def live(paths, config: Config = BOTH) -> LiveState:
+    return LiveState(paths, config, DocumentStore(paths.routes_dir))
 
 
-class TestLiveConfig:
+class TestLiveState:
     def test_without_access(self, paths):
-        live = LiveConfig(paths, Config(routes=[Route(path="/", file="catalogue.pdf")]))
-        assert live.verifier is None and live.routes.match("/") is not None
-        assert live.config_error is None
-        live.set_error("broken")
-        assert live.config_error == "broken"
+        state = live(paths, Config(hosts=[HOST]))
+        assert state.verifier is None and state.routes.match(HOST, "/") is not None
+        assert get_entry(state.documents, "private-pr1v").broken
+        assert state.config_error is None
+        state.set_error("broken")
+        assert state.config_error == "broken"
 
-    def test_update_swaps_routes_and_builds_a_verifier(self, paths):
-        live = LiveConfig(paths, Config(routes=[Route(path="/", file="catalogue.pdf")]))
-        live.update(WITH_ACCESS)
-        assert live.verifier is not None and live.routes.match("/") is None
+    def test_new_access_settings_build_a_verifier_and_repair(self, paths):
+        state = live(paths, Config(hosts=[HOST, OTHER]))
+        state.update(BOTH)
+        assert state.verifier is not None and get_entry(state.documents, "private-pr1v").served
 
     def test_same_access_config_keeps_the_verifier(self, paths):
-        live = LiveConfig(paths, WITH_ACCESS)
-        verifier = live.verifier
-        live.update(WITH_ACCESS.model_copy(update={"routes": []}))
-        assert live.verifier is verifier  # and with it the cached keys
+        state = live(paths)
+        verifier = state.verifier
+        state.update(BOTH.model_copy(update={"cache": BOTH.cache.model_copy()}))
+        assert state.verifier is verifier  # and with it the cached keys
 
-    def test_dropping_access_drops_the_verifier(self, paths):
-        live = LiveConfig(paths, WITH_ACCESS)
-        live.update(Config())
-        assert live.verifier is None
+    def test_a_host_taken_out_and_put_back(self, paths, caplog):
+        state = live(paths)
+        with caplog.at_level(logging.INFO):
+            state.update(Config(hosts=[HOST], access=BOTH.access))
+        assert state.routes.match(OTHER, "/") is None
+        assert get_entry(state.documents, "other-0th3").broken
+        assert "Documents reloaded" in caplog.text
+        state.update(BOTH)
+        assert state.routes.match(OTHER, "/") is not None
+
+    def test_poll_documents(self, paths):
+        state = live(paths)
+        assert not state.poll_documents()
+        write_document(
+            paths, "new-n3w1", {"host": HOST, "path": "/new", "file": "a.pdf"}, {"a.pdf": PDF}
+        )
+        assert state.poll_documents()
+        assert state.routes.match(HOST, "/new") is not None
+
+
+async def _until(check: Callable[[], Awaitable[bool]], seconds: float = 5) -> None:
+    async with asyncio.timeout(seconds):
+        while not await check():
+            await asyncio.sleep(0.05)
+
+
+def _touch(file) -> None:
+    """Move a file's time on, so a check sees a change even within the same second."""
+    stat = file.stat()
+    os.utime(file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
 
 
 async def test_run_serves_reloads_and_stops_on_sigterm(paths, monkeypatch, caplog):
@@ -65,64 +95,123 @@ async def test_run_serves_reloads_and_stops_on_sigterm(paths, monkeypatch, caplo
     monkeypatch.setenv("CLOUDFLARED_BIN", str(FAKES_BIN / "cloudflared"))
     monkeypatch.setenv("FAKE_CLOUDFLARED_MODE", "connect")
     monkeypatch.setattr("pdftunnel.app.COUNTERS_FLUSH_SECONDS", 0.05)
-    paths.config_file.write_text("routes:\n  - path: /\n    file: catalogue.pdf\n")
+    paths.config_file.write_text(f"hosts: [{HOST}, {OTHER}]\n")
     caplog.set_level(logging.INFO)
 
     task = asyncio.create_task(Application(EnvSettings(), paths).run())
     base = f"http://127.0.0.1:{port}"
-    async with httpx.AsyncClient(base_url=base) as client:
-        async with asyncio.timeout(10):
-            while True:
-                try:
-                    if (await client.get("/healthz")).status_code == 200:
-                        break
-                except httpx.ConnectError:
-                    pass
-                await asyncio.sleep(0.05)
-        assert (await client.get("/")).headers["content-type"] == "application/pdf"
-        assert (await client.get("/docs/a.pdf")).status_code == 404
+    async with httpx.AsyncClient(base_url=base, headers={"Host": HOST}) as client:
 
-        # Hot reload: a new route appears, a broken edit is ignored
-        paths.config_file.write_text(
-            "routes:\n  - path: /\n    file: catalogue.pdf\n  - path: /docs/\n    dir: docs\n"
+        async def status_of(path: str, host: str = HOST) -> int:
+            return (await client.get(path, headers={"Host": host})).status_code
+
+        async def healthy() -> bool:
+            try:
+                return (await client.get("/healthz")).status_code == 200
+            except httpx.ConnectError:
+                return False
+
+        await _until(healthy, 10)
+        assert (await client.get("/")).headers["content-type"] == "application/pdf"
+        assert await status_of("/", OTHER) == 200
+
+        # A document added, changed, broken, repaired and removed while running
+        folder = write_document(
+            paths, "new-n3w1", {"host": HOST, "path": "/new", "file": "a.pdf"}, {"a.pdf": PDF}
         )
-        async with asyncio.timeout(5):
-            while (await client.get("/docs/a.pdf")).status_code != 200:
-                await asyncio.sleep(0.05)
-        paths.config_file.write_text("routes: [{path: nope}]\n")
-        async with asyncio.timeout(5):
-            while "not reloaded" not in caplog.text:
-                await asyncio.sleep(0.05)
-        assert (await client.get("/docs/a.pdf")).status_code == 200
+        await _until(lambda: _is(status_of("/new"), 200))
+        (folder / "route.yaml").write_text(f"host: {HOST}\npath: /newer\nfile: a.pdf\n")
+        _touch(folder / "route.yaml")
+        await _until(lambda: _is(status_of("/newer"), 200))
+        assert await status_of("/new") == 404
+        (folder / "route.yaml").write_text("host: [")
+        _touch(folder / "route.yaml")
+        await _until(lambda: _is(status_of("/newer"), 404))
+        assert await status_of("/") == 200  # the others keep working
+        (folder / "route.yaml").write_text(f"host: {HOST}\npath: /newer\nfile: a.pdf\n")
+        _touch(folder / "route.yaml")
+        await _until(lambda: _is(status_of("/newer"), 200))
+        (folder / "route.yaml").unlink()
+        await _until(lambda: _is(status_of("/newer"), 404))
+
+        # A host name taken out of hosts: and put back
+        paths.config_file.write_text(f"hosts: [{HOST}]\n")
+        _touch(paths.config_file)
+        await _until(lambda: _is(status_of("/", OTHER), 404))
+        paths.config_file.write_text(f"hosts: [{HOST}, {OTHER}]\n")
+        _touch(paths.config_file)
+        await _until(lambda: _is(status_of("/", OTHER), 200))
+
+        # A broken config.yaml keeps the last good one
+        paths.config_file.write_text("hosts: [https://nope]\n")
+        _touch(paths.config_file)
+        await _until(lambda: _logged(caplog, "not reloaded"))
+        assert await status_of("/", OTHER) == 200
         status = (await client.get("/api/status", headers={"Authorization": "Bearer api"})).json()
-        assert status["config"]["error"] is not None and status["config"]["routes"] == 2
-        async with asyncio.timeout(5):
-            while not paths.counters_file.exists():
-                await asyncio.sleep(0.05)
+        assert status["config"]["error"] is not None and status["config"]["hosts"] == [HOST, OTHER]
+        assert (await client.head("/healthz")).status_code == 200
+        await _until(lambda: _exists(paths.counters_file))
 
     os.kill(os.getpid(), signal.SIGTERM)
     async with asyncio.timeout(10):
         assert await task == 0
     assert "Stopping cloudflared" in caplog.text and "Stopped" in caplog.text
-    assert "with cloudflared 2026.10.7" in caplog.text
+    assert "with cloudflared 2026.10.7, 2 host name(s), documents: " in caplog.text
+    assert "routes/new-n3w1 is broken" in caplog.text and "Documents reloaded" in caplog.text
     assert status["tunnel"]["cloudflared_version"] == "2026.10.7"
-    assert json.loads(paths.counters_file.read_text()) == {"/": 1, "/docs/": 2}
+    counts = json.loads(paths.counters_file.read_text())
+    assert counts["catalogue-k3f9"] >= 2 and counts["other-0th3"] >= 2
 
 
-async def test_run_warns_without_routes(paths, monkeypatch, caplog):
+async def _is(value: Awaitable[int], expected: int) -> bool:
+    return await value == expected
+
+
+async def _logged(caplog, text: str) -> bool:
+    return text in caplog.text
+
+
+async def _exists(path) -> bool:
+    return bool(path.exists())
+
+
+async def test_a_config_change_waits_until_it_settled(paths, monkeypatch, caplog):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("TUNNEL_TOKEN", "x")
+    monkeypatch.setenv("WEB_PORT", str(free_port()))
+    monkeypatch.setenv("RELOAD_SECONDS", "0.2")
+    monkeypatch.setenv("CLOUDFLARED_BIN", str(FAKES_BIN / "cloudflared"))
+    paths.config_file.write_text(f"hosts: [{HOST}]\n")
+    caplog.set_level(logging.INFO)
+    task = asyncio.create_task(Application(EnvSettings(), paths).run())
+    await _until(lambda: _logged(caplog, "Uvicorn running"), 10)
+    paths.config_file.write_text(f"hosts: [{HOST}, {OTHER}]\n")
+    _touch(paths.config_file)
+    changed = time.monotonic()
+    await _until(lambda: _logged(caplog, "Configuration reloaded"))
+    # Read at the second check that saw it: at least one whole interval after the change
+    assert time.monotonic() - changed >= 0.2
+    os.kill(os.getpid(), signal.SIGTERM)
+    async with asyncio.timeout(10):
+        await task
+
+
+async def test_run_warns_without_hosts(paths, monkeypatch, caplog):
     monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
     monkeypatch.setenv("TUNNEL_TOKEN", "x")
     monkeypatch.setenv("WEB_PORT", str(free_port()))
     monkeypatch.setenv("CLOUDFLARED_BIN", str(FAKES_BIN / "cloudflared"))
     caplog.set_level(logging.INFO)
     task = asyncio.create_task(Application(EnvSettings(), paths).run())
-    async with asyncio.timeout(10):
-        while "Uvicorn running" not in caplog.text:
-            await asyncio.sleep(0.05)
+    await _until(lambda: _logged(caplog, "Uvicorn running"), 10)
     os.kill(os.getpid(), signal.SIGTERM)
     async with asyncio.timeout(10):
         await task
-    assert "No routes" in caplog.text and "Status API off" in caplog.text
+    assert "No host names" in caplog.text and "Status API off" in caplog.text
+    # Every document's host name is missing from hosts:, so every one is reported broken
+    assert "routes/catalogue-k3f9 is broken: host: docs.example.com is not one of hosts:" in (
+        caplog.text
+    )
 
 
 def test_parse_helper_is_exported():

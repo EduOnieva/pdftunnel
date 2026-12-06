@@ -1,7 +1,7 @@
 """Where files live inside the container.
 
-Everything the operator touches is under one volume, `/config`: the configuration file,
-the published files and the state the application writes.
+Everything is under one folder, `/config`: the general settings, one folder per document under
+`routes/`, the list pages under `site/`, the state `run` writes and the panel's own files.
 """
 
 from dataclasses import dataclass
@@ -17,9 +17,31 @@ class ConfigPaths:
         return self.config_dir / "config.yaml"
 
     @property
-    def files_dir(self) -> Path:
-        """The published files. Only what a route names is served."""
-        return self.config_dir / "files"
+    def custom_css(self) -> Path:
+        """Optional stylesheet loaded after the public pages' own, so the look can be changed."""
+        return self.config_dir / "custom.css"
+
+    @property
+    def routes_dir(self) -> Path:
+        """One folder per document. Folders whose name starts with a dot are never documents."""
+        return self.config_dir / "routes"
+
+    @property
+    def incoming_dir(self) -> Path:
+        """The panel's work folder for uploads, inside `routes/` so a finished one is a rename."""
+        return self.routes_dir / ".incoming"
+
+    @property
+    def trash_dir(self) -> Path:
+        return self.routes_dir / ".trash"
+
+    @property
+    def site_dir(self) -> Path:
+        return self.config_dir / "site"
+
+    @property
+    def pages_file(self) -> Path:
+        return self.site_dir / "pages.yaml"
 
     @property
     def state_dir(self) -> Path:
@@ -30,15 +52,19 @@ class ConfigPaths:
         return self.state_dir / "counters.json"
 
     @property
-    def custom_css(self) -> Path:
-        """Optional stylesheet loaded after the index page's own, so the look can be changed."""
-        return self.config_dir / "custom.css"
+    def panel_dir(self) -> Path:
+        return self.config_dir / "panel"
 
-    def ensure(self) -> list[str]:
-        """Create the folders. Returns the problems met instead of raising: a read-only
-        `/config` still serves files, it only loses the counters."""
+    @property
+    def files_dir(self) -> Path:
+        """The published files of a 1.x folder. Only `migrate` reads it."""
+        return self.config_dir / "files"
+
+    def ensure(self, *folders: Path) -> list[str]:
+        """Create the folders a command owns. Returns the problems met instead of raising: a
+        read-only `/config` still serves files, it only loses the counters."""
         problems: list[str] = []
-        for folder in (self.config_dir, self.files_dir, self.state_dir):
+        for folder in folders:
             try:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as exc:

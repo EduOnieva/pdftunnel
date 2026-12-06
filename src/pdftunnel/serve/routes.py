@@ -1,42 +1,59 @@
-"""From a request path to a file on disk, or to nothing.
+"""From a request's host name and path to a file on disk, or to nothing.
 
-The rules that keep the folder private: a request only ever reaches a file a route names,
-every candidate is resolved (symlinks followed) and must still lie under `files/`, dotfiles
-are invisible, and only regular files are served.
+The rules that keep the folders private: a request only ever reaches a file a switched-on
+document names, under the host name that document belongs to; every candidate is resolved
+(symlinks followed) and must still lie inside that document's own folder; dotfiles are
+invisible, and only regular files are served. The host name only chooses among documents; it
+never becomes part of a path.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from pdftunnel.config.schema import Config, Route
+from pdftunnel.config.schema import Document
+from pdftunnel.store import Entry
 
 
 @dataclass(frozen=True)
 class FileMatch:
     """A file to send."""
 
-    route: Route
+    entry: Entry
+    document: Document
     path: Path
-    relative: str  # the file's path under files/, for logs and the status API
+    relative: str  # the file's path inside the document's folder, for logs
 
     @property
     def download_name(self) -> str:
-        return self.route.filename or self.path.name
+        return self.document.filename or self.path.name
 
 
 @dataclass(frozen=True)
 class ListingMatch:
-    """A folder route asked at its own path, with listing on."""
+    """A folder document asked at its own address, with listing on."""
 
-    route: Route
-    directory: Path
+    entry: Entry
+    document: Document
+    directory: Path  # the document's folder of files, resolved
 
 
 Match = FileMatch | ListingMatch
 
 
+def request_host(raw: str | None) -> str:
+    """The `Host` header as a host name: lower case, port removed. Empty when unusable."""
+    if not raw or not raw.isascii():
+        return ""
+    host = raw.strip().lower()
+    name, sep, port = host.rpartition(":")
+    if sep and port.isdigit():
+        return name
+    return host
+
+
 def _safe_segments(rest: str) -> list[str] | None:
-    """The segments of a path under a folder route, or None when one is unsafe."""
+    """The segments of a path under a folder document, or None when one is unsafe."""
     segments = rest.split("/")
     for segment in segments:
         if segment in ("", ".", "..") or segment.startswith(".") or "\x00" in segment:
@@ -44,12 +61,11 @@ def _safe_segments(rest: str) -> list[str] | None:
     return segments
 
 
-def _resolve_under(base: Path, candidate: Path) -> Path | None:
-    """`candidate` resolved, if it is a regular file inside the resolved `base`."""
+def _resolve_inside(root: Path, candidate: Path) -> Path | None:
+    """`candidate` resolved, if it is a regular file inside `root` (already resolved)."""
     try:
         resolved = candidate.resolve(strict=True)
-        root = base.resolve(strict=True)
-    except OSError:
+    except (OSError, RuntimeError):
         return None
     if not resolved.is_relative_to(root) or not resolved.is_file():
         return None
@@ -57,54 +73,97 @@ def _resolve_under(base: Path, candidate: Path) -> Path | None:
 
 
 class RouteTable:
-    """The routes of one configuration, ready to answer requests."""
+    """The switched-on documents of one moment, ready to answer requests."""
 
-    def __init__(self, config: Config, files_dir: Path) -> None:
-        self.files_dir = files_dir
-        self._files: dict[str, Route] = {r.path: r for r in config.routes if not r.is_dir}
+    def __init__(self, routes_dir: Path, hosts: Iterable[str], entries: Iterable[Entry]) -> None:
+        self._routes_dir = routes_dir
+        self._files: dict[str, dict[str, Entry]] = {host: {} for host in hosts}
+        self._dirs: dict[str, list[Entry]] = {host: [] for host in self._files}
+        for entry in entries:
+            document = entry.document
+            if not entry.served or document is None or document.host not in self._files:
+                continue
+            if document.is_dir:
+                self._dirs[document.host].append(entry)
+            else:
+                self._files[document.host][document.path] = entry
         # Longest prefix first, so /docs/manuals/ wins over /docs/
-        self._dirs: list[Route] = sorted(
-            (r for r in config.routes if r.is_dir), key=lambda r: len(r.path), reverse=True
-        )
+        for folders in self._dirs.values():
+            folders.sort(key=lambda e: len(e.document.path if e.document else ""), reverse=True)
 
-    @property
-    def routes(self) -> list[Route]:
-        return [*self._files.values(), *self._dirs]
+    def _document_root(self, entry: Entry) -> Path | None:
+        """The document's folder, resolved. None unless it is the real folder `routes/<id>`:
+        a folder swapped for a symbolic link after the scan is refused here too."""
+        try:
+            root = entry.folder.resolve(strict=True)
+            expected = self._routes_dir.resolve(strict=True) / entry.id
+        except (OSError, RuntimeError):
+            return None
+        return root if root == expected and root.is_dir() else None
 
-    def match(self, url_path: str) -> Match | None:
+    def _dir_root(self, entry: Entry) -> Path | None:
+        """A folder document's folder of files, resolved, if it lies inside the document."""
+        document_root = self._document_root(entry)
+        if document_root is None or entry.document is None or entry.document.dir is None:
+            return None
+        try:
+            root = (document_root / entry.document.dir).resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+        if not root.is_relative_to(document_root) or not root.is_dir():
+            return None
+        return root
+
+    def match(self, host: str | None, url_path: str) -> Match | None:
         if "\x00" in url_path:
             return None
-        route = self._files.get(url_path)
-        if route is not None and route.file is not None:
-            path = _resolve_under(self.files_dir, self.files_dir / route.file)
-            return None if path is None else FileMatch(route, path, route.file)
-        for route in self._dirs:
-            if route.dir is None or not url_path.startswith(route.path):
+        name = request_host(host)
+        files = self._files.get(name)
+        if files is None:
+            return None
+        entry = files.get(url_path)
+        if entry is not None:
+            return self._file_match(entry)
+        for entry in self._dirs[name]:
+            document = entry.document
+            if document is None or not url_path.startswith(document.path):
                 continue
-            base = self.files_dir / route.dir
-            rest = url_path.removeprefix(route.path)
+            rest = url_path.removeprefix(document.path)
+            root = self._dir_root(entry)
+            if root is None:
+                return None
             if rest == "":
-                if not route.listing or not base.is_dir():
-                    return None
-                return ListingMatch(route, base)
+                return ListingMatch(entry, document, root) if document.listing else None
             segments = _safe_segments(rest)
             if segments is None:
                 return None
-            # Under files/, not under the route's folder: a symlink to a sibling is deliberate
-            path = _resolve_under(self.files_dir, base.joinpath(*segments))
+            path = _resolve_inside(root, root.joinpath(*segments))
             if path is None:
                 return None
-            return FileMatch(route, path, f"{route.dir}/{'/'.join(segments)}")
+            return FileMatch(entry, document, path, f"{document.dir}/{'/'.join(segments)}")
         return None
 
-    def file_for(self, route: Route) -> Path | None:
-        """The file a file route serves, or None when it is missing. For the status API."""
-        if route.file is None:
+    def _file_match(self, entry: Entry) -> FileMatch | None:
+        path = self.file_for(entry)
+        if path is None or entry.document is None or entry.document.file is None:
             return None
-        return _resolve_under(self.files_dir, self.files_dir / route.file)
+        return FileMatch(entry, entry.document, path, entry.document.file)
+
+    def file_for(self, entry: Entry) -> Path | None:
+        """The file a file document serves, or None when it is missing. Also for documents
+        that are not served: the status API and `check-config` say whether the file is there."""
+        document_root = self._document_root(entry)
+        if document_root is None or entry.document is None or entry.document.file is None:
+            return None
+        return _resolve_inside(document_root, document_root / entry.document.file)
+
+    def folder_for(self, entry: Entry) -> Path | None:
+        """A folder document's folder of files, or None when it is missing."""
+        return self._dir_root(entry)
 
     def listing(self, directory: Path) -> list[Path]:
-        """The files a listing shows: regular files, no dotfiles, sorted by name."""
+        """The files a listing shows: regular files, no dotfiles, sorted by name. `directory`
+        is a resolved folder from a ListingMatch or `folder_for`."""
         try:
             entries = sorted(directory.iterdir(), key=lambda p: p.name.lower())
         except OSError:
@@ -112,5 +171,5 @@ class RouteTable:
         return [
             p
             for p in entries
-            if not p.name.startswith(".") and _resolve_under(self.files_dir, p) is not None
+            if not p.name.startswith(".") and _resolve_inside(directory, p) is not None
         ]

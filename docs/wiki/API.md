@@ -1,7 +1,7 @@
 # API
 
 One endpoint for dashboards, and a health check for Docker. Both are reachable through the
-tunnel like any route, so the status endpoint is authenticated.
+tunnel under every host name, so the status endpoint is authenticated.
 
 ## GET /healthz
 
@@ -21,7 +21,7 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
 
 ```json
 {
-  "version": "1.0",
+  "version": "2.0",
   "tunnel": {
     "cloudflared_version": "2026.10.7",
     "state": "connected",
@@ -32,32 +32,56 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
     "connected_since": "2026-11-03T09:41:06+00:00"
   },
   "config": {
-    "routes": 2,
-    "index": true,
+    "hosts": ["docs.example.com"],
+    "documents": 3,
+    "broken": 1,
+    "pages": [],
     "access_configured": false,
     "error": null
   },
-  "routes": [
+  "documents": [
     {
+      "id": "catalogue-k3f9",
+      "host": "docs.example.com",
       "path": "/",
       "kind": "file",
-      "target": "catalogue.pdf",
+      "enabled": true,
       "listed": true,
       "access": false,
-      "requests": 1284,
       "exists": true,
       "size": 32208295,
-      "modified": "2026-04-20T16:12:46+00:00"
+      "modified": "2026-04-20T16:12:46+00:00",
+      "requests": 1284,
+      "error": null
     },
     {
+      "id": "docs-d0c5",
+      "host": "docs.example.com",
       "path": "/docs/",
       "kind": "dir",
-      "target": "docs",
+      "enabled": true,
       "listed": true,
       "access": false,
-      "requests": 57,
       "exists": true,
+      "size": null,
+      "modified": null,
+      "requests": 57,
+      "error": null,
       "files": 3
+    },
+    {
+      "id": "price-list-x2b7",
+      "host": null,
+      "path": null,
+      "kind": null,
+      "enabled": null,
+      "listed": null,
+      "access": null,
+      "exists": null,
+      "size": null,
+      "modified": null,
+      "requests": 12,
+      "error": "route.yaml: not valid YAML: ..."
     }
   ]
 }
@@ -66,12 +90,25 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
 - `tunnel.restarts` counts cloudflared restarts since the container started;
   `last_exit_code` and `last_error` describe the latest exit.
 - `config.error` is the problem with the latest edit of `config.yaml` while the previous
-  configuration is in use, `null` when the file is fine.
-- `routes[].requests` is the number of opens, persisted across restarts. `exists` is `false`
-  when the file or folder is missing; `size` and `modified` are then absent. `files` counts the
-  files a listing would show.
+  configuration is in use, `null` when the file is fine. `config.documents` counts every
+  document folder, the broken ones included; `config.broken` counts those. `config.pages` lists
+  the host names with a working list page.
+- `documents[].requests` is the number of opens, kept across restarts: requests for the whole
+  file that reached pdftunnel. With Cloudflare's cache on, repeated views within
+  `cache.max_age` are answered by Cloudflare and are not counted.
+- `exists` is `false` when the file or folder is missing; `size` and `modified` are then
+  `null`. A folder document has `files`, the number of files a listing would show, and its
+  `size` and `modified` are `null`.
+- `error` is the problem of a broken document. When its `route.yaml` could not be read at all,
+  only `id`, `requests` and `error` are known; the other fields are `null`.
 
-Answers carry `Cache-Control: no-store`.
+The endpoint answers `GET` and `HEAD`, under any host name. Answers carry
+`Cache-Control: no-store`.
+
+**From 1.x:** the payload changed. `routes` became `documents`, a document is found by its
+`id`, `target` is gone, and `config` has `hosts`, `documents`, `broken` and `pages` in place of
+`routes` and `index`. A dashboard that reads `routes[0].requests` must read
+`documents[0].requests`, or better the document with a given `id`.
 
 ## Widgets
 
@@ -90,7 +127,7 @@ Answers carry `Cache-Control: no-store`.
         - field: tunnel.state
           label: Tunnel
         - field:
-            routes:
+            documents:
               0: requests
           label: Opens
           format: number
@@ -106,7 +143,9 @@ rest:
     scan_interval: 300
     sensor:
       - name: Catalogue opens
-        value_template: "{{ value_json.routes[0].requests }}"
+        value_template: >-
+          {{ (value_json.documents | selectattr('id', 'eq', 'catalogue-k3f9')
+              | first).requests }}
       - name: Catalogue tunnel
         value_template: "{{ value_json.tunnel.state }}"
 ```
