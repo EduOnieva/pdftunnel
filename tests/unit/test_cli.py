@@ -435,6 +435,22 @@ class TestHashPassword:
         captured = capsys.readouterr()
         assert captured.out == "" and "the two are not the same" in captured.err
 
+    def test_no_answer_at_the_prompt(self, monkeypatch, capsys):
+        """Ctrl-D ended in a traceback."""
+
+        class Terminal(io.StringIO):
+            def isatty(self) -> bool:
+                return True
+
+        def closed(prompt: str) -> str:
+            raise EOFError
+
+        monkeypatch.setattr("sys.stdin", Terminal())
+        monkeypatch.setattr("getpass.getpass", closed)
+        assert main(["hash-password"]) == EXIT_CONFIG_ERROR
+        captured = capsys.readouterr()
+        assert captured.out == "" and "no password was given" in captured.err
+
     @pytest.mark.parametrize("typed", ["short\n", "\n", "", "elevenchars\n"])
     def test_fewer_than_twelve_characters(self, monkeypatch, capsys, typed):
         monkeypatch.setattr("sys.stdin", io.StringIO(typed))

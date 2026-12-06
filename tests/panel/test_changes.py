@@ -872,3 +872,210 @@ class TestWhatHappensMeanwhile:
         token = {"csrf": csrf_of(deps, signed)}
         response = await signed.post(f"/d/download-a1b2/{action}", data=token)
         assert response.status_code == 404
+
+
+class TestWhatTheThirdReviewFound:
+    async def test_an_odd_folder_in_the_trash_breaks_nothing(self, signed, deps, paths, caplog):
+        """A folder made by hand whose name has a date that does not exist: the page answered
+        500 and the daily clean-up ended for good."""
+        for name in ("20261399T101200Z-odd-0dd1", "99991231T235959Z-edge-3dg3"):
+            (paths.trash_dir / name).mkdir(parents=True)
+        await signed.post("/d/download-a1b2/delete", data={"csrf": csrf_of(deps, signed)})
+        page = await signed.get("/trash")
+        assert page.status_code == 200 and "catalogue.pdf" in page.text
+        assert "20261399T101200Z" not in page.text and "edge-3dg3" in page.text
+        await housekeeping(deps)  # no error leaves it
+        assert (paths.trash_dir / "20261399T101200Z-odd-0dd1").is_dir()
+
+    async def test_the_disk_fills_up_while_the_file_arrives(
+        self, signed, deps, paths, monkeypatch, caplog
+    ):
+        """The answer was a 500 with a traceback, and the part file stayed: on a full disk the
+        leftovers keep it full."""
+        import errno
+        from pathlib import Path
+
+        real_open = Path.open
+
+        class Full:
+            def __init__(self, inner: Any) -> None:
+                self.inner = inner
+
+            def write(self, data: bytes) -> int:
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            def close(self) -> None:
+                self.inner.close()
+
+        def full_open(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+            handle = real_open(self, mode, *args, **kwargs)
+            return Full(handle) if self.suffix == ".part" and "w" in mode else handle
+
+        monkeypatch.setattr(Path, "open", full_open)
+        before = ids(paths)
+        for path in ("/new", "/d/download-a1b2/file"):
+            with caplog.at_level("ERROR"):
+                response = await upload(signed, deps, PDF, "a.pdf", path)
+            assert response.status_code == 500
+            assert "No se ha podido guardar el archivo en el servidor." in response.text
+            assert list(paths.incoming_dir.iterdir()) == []
+        assert ids(paths) == before
+        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == PDF
+        assert caplog.text.count("Cannot store an upload: No space left on device") == 2
+        assert "Traceback" not in caplog.text
+
+    async def test_incoming_is_gone(self, signed, deps, paths, caplog):
+        paths.incoming_dir.rmdir()
+        with caplog.at_level("ERROR"):
+            response = await upload(signed, deps)
+        assert response.status_code == 500 and "Cannot store an upload" in caplog.text
+        assert "Unexpected error" not in caplog.text
+
+    async def test_the_last_step_fails(self, signed, deps, paths, monkeypatch, caplog):
+        def refused(*args: Any) -> None:
+            raise OSError(28, "No space left on device")
+
+        before = ids(paths)
+        monkeypatch.setattr(deps.writer, "create", refused)
+        with caplog.at_level("ERROR"):
+            response = await upload(signed, deps)
+        assert response.status_code == 500 and 'value="Price list"' in response.text
+        assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
+        monkeypatch.setattr(deps.writer, "replace_file", refused)
+        response = await upload(signed, deps, b"%PDF-2", "b.pdf", "/d/download-a1b2/file")
+        assert response.status_code == 500 and list(paths.incoming_dir.iterdir()) == []
+        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == PDF
+
+    async def test_a_long_name_in_chinese_letters(self, signed, deps, paths):
+        """120 letters of three bytes each: 96 were kept, 292 bytes, and the rename failed."""
+        before = ids(paths)
+        response = await upload(signed, deps, name="漢" * 120 + ".pdf")
+        assert response.status_code == 303
+        stored = document_of(paths, new_ids(paths, before)[0]).file
+        assert stored is not None and len(stored.encode()) <= 240 and stored.startswith("漢" * 50)
+
+    async def test_a_stop_that_cuts_an_upload_removes_its_part(self, deps, paths):
+        """The server cancels what is still running after its short wait."""
+        import asyncio
+
+        from pdftunnel.panel import create_panel_app
+        from pdftunnel.panel.session import COOKIE
+
+        value, session = deps.sessions.issue(7)
+        token = deps.sessions.csrf_token(session).encode()
+        head = raw_body(
+            [("csrf", None, token), ("title", None, b"T"), ("host", None, HOST.encode())]
+        )
+        head = head.rsplit(f"--{BOUNDARY}--".encode(), 1)[0] + FILE_HEAD + b"%PDF-half of a file"
+        arriving = asyncio.Event()
+
+        async def receive() -> dict[str, Any]:
+            if not arriving.is_set():
+                arriving.set()
+                return {"type": "http.request", "body": head, "more_body": True}
+            await asyncio.sleep(60)  # the rest never comes
+            return {"type": "http.disconnect"}
+
+        sent: list[Any] = []
+
+        async def send(message: Any) -> None:
+            sent.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "https",
+            "path": "/new",
+            "raw_path": b"/new",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [
+                (b"host", PANEL.encode()),
+                (b"cookie", f"{COOKIE}={value}".encode()),
+                (b"content-type", RAW["Content-Type"].encode()),
+            ],
+            "client": ("203.0.113.5", 4000),
+            "server": ("127.0.0.1", 8080),
+        }
+        task = asyncio.create_task(create_panel_app(deps)(scope, receive, send))
+        await arriving.wait()
+        await asyncio.sleep(0.05)
+        assert len(list(paths.incoming_dir.iterdir())) == 1  # the part is being written
+        task.cancel()
+        await task  # it ends by itself: no CancelledError leaves it, so no traceback in the log
+        assert list(paths.incoming_dir.iterdir()) == []
+        assert sent[0]["status"] == 503
+
+    async def test_every_byte_counts_towards_the_limit(self, signed, deps, paths):
+        """What follows the form's end, or one field sent again and again, was read without
+        an end: 187 MiB with a limit of 100 MB."""
+        deps.source.reconfigure(Config(hosts=[HOST], panel={"host": PANEL, "upload_max_mb": 1}))
+        token = csrf_of(deps, signed).encode()
+
+        async def after_the_end(read: list[int]) -> AsyncIterator[bytes]:
+            yield f"--{BOUNDARY}--\r\n".encode()
+            for _ in range(400):
+                read[0] += 1
+                yield b"y" * 65536
+
+        async def one_field_again_and_again(read: list[int]) -> AsyncIterator[bytes]:
+            yield raw_body([("csrf", None, token)]).rsplit(f"--{BOUNDARY}--".encode(), 1)[0]
+            part = raw_body([("title", None, b"t" * 8000)]).rsplit(f"--{BOUNDARY}--".encode(), 1)[0]
+            for _ in range(4000):
+                read[0] += 1
+                yield part
+
+        for body, each in ((after_the_end, 65536), (one_field_again_and_again, 8000)):
+            read = [0]
+            response = await signed.post("/new", content=body(read), headers=RAW)
+            assert response.status_code == 413
+            assert read[0] * each < 2.2 * 1024 * 1024  # the limit plus 1 MiB, not 25 MiB
+
+    @pytest.mark.parametrize(
+        "route",
+        [
+            "host: gone.example.net\npath: /x\nfile: a.pdf\ntitle: Away\n",  # host left hosts:
+            f"host: {HOST}\npath: /download\nfile: a.pdf\ntitle: Clash\n",  # address is taken
+            f"host: {HOST}\npath: /y\nfile: a.pdf\naccess: true\n",  # access without settings
+        ],
+    )
+    async def test_a_broken_document_has_one_button(self, signed, deps, paths, route):
+        """8.6. Its form offered only the valid host names, and a plain Save moved a document
+        whose host name had left hosts: to the first of them."""
+        folder = paths.routes_dir / "zz-broken-b4d1"
+        folder.mkdir()
+        (folder / "route.yaml").write_text(route)
+        (folder / "a.pdf").write_bytes(PDF)
+        deps.source.reconfigure()
+        token = {"csrf": csrf_of(deps, signed)}
+        html = (await signed.get("/d/zz-broken-b4d1")).text
+        forms = re.findall(r'<form method="post" action="([^"]+)"', html)
+        assert forms == ["/logout", "/d/zz-broken-b4d1/delete"]
+        form = {**token, "title": "T", "host": HOST, "address": "/x"}
+        assert (await signed.post("/d/zz-broken-b4d1", data=form)).status_code == 404
+        for action in ("secret", "enable", "disable"):
+            assert (await signed.post(f"/d/zz-broken-b4d1/{action}", data=token)).status_code == 404
+        response = await upload(signed, deps, PDF, "b.pdf", "/d/zz-broken-b4d1/file")
+        assert response.status_code == 404
+        assert (folder / "route.yaml").read_text() == route  # nothing was changed
+        assert (await signed.post("/d/zz-broken-b4d1/delete", data=token)).status_code == 303
+        assert not folder.exists()
+
+    async def test_a_refused_restore_still_lists_the_trash(self, signed, deps, paths):
+        token = {"csrf": csrf_of(deps, signed)}
+        await signed.post("/d/download-a1b2/delete", data=token)
+        (entry,) = deps.writer.entries()
+        (paths.routes_dir / "download-a1b2").mkdir()
+        response = await signed.post(f"/trash/{entry.name}/restore", data=token)
+        assert response.status_code == 409
+        assert "La papelera está vacía." not in response.text
+        assert f'action="/trash/{entry.name}/restore"' in response.text
+
+    async def test_the_start_empties_incoming_and_a_daily_run_does_not(self, deps, paths):
+        (paths.incoming_dir / "cut-by-a-stop.part").write_bytes(b"x")
+        await housekeeping(deps)
+        assert len(list(paths.incoming_dir.iterdir())) == 1
+        await housekeeping(deps, start=True)
+        assert list(paths.incoming_dir.iterdir()) == []

@@ -23,6 +23,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.login.submit": "Sign in",
         "panel.login.wrong": "That is not the password.",
         "panel.login.wait": "Too many wrong passwords. Try again in {minutes} min.",
+        "panel.login.busy": "Too many sign-ins at the same time. Try again in a moment.",
         "panel.documents.none": "No documents yet.",
         "panel.documents.list_page": "List page",
         "panel.documents.problems": "With problems",
@@ -120,6 +121,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.file": "Choose a PDF file.",
         "panel.error.not_pdf": "This is not a PDF.",
         "panel.error.too_big": "The file is larger than {megabytes} MB.",
+        "panel.error.store": "The file could not be stored on the server. Nothing was changed.",
         "panel.error.title": "A title of 1 to 120 characters, on one line.",
         "panel.error.host": "Choose one of the public names.",
         "panel.error.address": (
@@ -153,6 +155,9 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.login.wrong": "Esa no es la contraseña.",
         "panel.login.wait": (
             "Demasiadas contraseñas incorrectas. Vuelve a intentarlo dentro de {minutes} min."
+        ),
+        "panel.login.busy": (
+            "Demasiados intentos de entrada a la vez. Vuelve a intentarlo en un momento."
         ),
         "panel.documents.none": "Aún no hay documentos.",
         "panel.documents.list_page": "Página de lista",
@@ -251,6 +256,9 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.file": "Elige un archivo PDF.",
         "panel.error.not_pdf": "Esto no es un PDF.",
         "panel.error.too_big": "El archivo pesa más de {megabytes} MB.",
+        "panel.error.store": (
+            "No se ha podido guardar el archivo en el servidor. No ha cambiado nada."
+        ),
         "panel.error.title": "Un título de 1 a 120 caracteres, en una línea.",
         "panel.error.host": "Elige uno de los nombres públicos.",
         "panel.error.address": (

@@ -35,6 +35,8 @@ DOCUMENT_DIR = "document"  # a deleted document's folder, inside its trash entry
 ALPHABET = string.ascii_lowercase + string.digits
 SECRET_LENGTH = 22
 LONGEST_FILE_NAME = 100
+# A file system takes 255 bytes for a name, and a letter can be three or four of them
+LONGEST_FILE_NAME_BYTES = 240
 ENTRY_PATTERN = re.compile(rf"(\d{{8}}T\d{{6}}Z)-({ID_PATTERN.pattern})")
 _STAMP = "%Y%m%dT%H%M%SZ"
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
@@ -79,7 +81,10 @@ def clean_file_name(raw: str) -> str:
     name = name.replace("\\", "/").rsplit("/", 1)[-1]
     kept = "".join(char if char.isalnum() or char in " -_." else "-" for char in name)
     stem = kept[:-4] if kept.lower().endswith(".pdf") else kept
-    stem = stem.strip(" .")[: LONGEST_FILE_NAME - 4].strip(" .")
+    stem = stem.strip(" .")[: LONGEST_FILE_NAME - 4]
+    while len(stem.encode("utf-8")) > LONGEST_FILE_NAME_BYTES - 4:
+        stem = stem[:-1]
+    stem = stem.strip(" .")
     return f"{stem}.pdf" if stem.strip("-") else "document.pdf"
 
 
@@ -265,7 +270,10 @@ class Writer:
         if match is None or folder.is_symlink() or not folder.is_dir():
             return None
         doc_id = match.group(2)
-        time = datetime.strptime(match.group(1), _STAMP).replace(tzinfo=UTC)
+        try:
+            time = datetime.strptime(match.group(1), _STAMP).replace(tzinfo=UTC)
+        except ValueError:
+            return None  # fourteen digits that are no date: a folder made by hand, not an entry
         data: Any = None
         with contextlib.suppress(OSError, YamlError, UnicodeDecodeError):
             data = read_yaml((folder / TRASH_FILE).read_text(encoding="utf-8"))
@@ -331,8 +339,9 @@ class Writer:
 
     def clean_incoming(self, seconds: float = 3600) -> int:
         """Remove what an upload that never finished left in `.incoming/`, once it is older
-        than an hour. Returns how many things went."""
-        horizon = self._now().timestamp() - seconds
+        than an hour; with 0, everything: at the start nothing can be arriving yet. Returns
+        how many things went."""
+        horizon = self._now().timestamp() - seconds if seconds else float("inf")
         removed = 0
         try:
             children = list(self._paths.incoming_dir.iterdir())

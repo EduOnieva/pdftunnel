@@ -15,11 +15,15 @@ import secrets
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
 
 N, R, P = 65536, 8, 1
 SALT_BYTES = 16
 HASH_BYTES = 32
 MIN_CHARACTERS = 12
+# Checks that may wait for their turn. Without an end to the line, wrong tries from many
+# addresses make a real sign-in wait as long as they like
+MAX_WAITING = 10
 # One check takes 128 * n * r bytes, 64 MiB. OpenSSL refuses n = 65536 under its default limit
 _MAXMEM = 128 * N * R * 2
 _PREFIX = f"scrypt:n={N},r={R},p={P}"
@@ -96,19 +100,34 @@ def parse_hash_line(line: str) -> PasswordHash:
     return PasswordHash(line, salt, digest)
 
 
+class Verdict(Enum):
+    RIGHT = "right"
+    WRONG = "wrong"
+    LIMITED = "limited"  # `allowed` said no: this address has to wait
+    BUSY = "busy"  # the line is full: not checked at all
+
+
 class PasswordChecker:
     """One check at a time, in a thread. Five at once would take 320 MiB, and the event loop
-    must keep answering meanwhile."""
+    must keep answering meanwhile. At most `max_waiting` checks wait for their turn."""
 
-    def __init__(self, expected: PasswordHash) -> None:
+    def __init__(self, expected: PasswordHash, max_waiting: int = MAX_WAITING) -> None:
         self._expected = expected
         self._lock = asyncio.Lock()
+        self._max_waiting = max_waiting
+        self._inside = 0  # the one being checked, and the ones waiting
 
-    async def check(self, password: str, allowed: Callable[[], bool] | None = None) -> bool | None:
-        """Whether the password is the right one; None when `allowed` says no. It is asked
-        once this check's turn has come, so tries that waited in line are not let through
-        by a limit that was read before them."""
-        async with self._lock:
-            if allowed is not None and not allowed():
-                return None
-            return await asyncio.to_thread(self._expected.matches, password)
+    async def check(self, password: str, allowed: Callable[[], bool] | None = None) -> Verdict:
+        """`allowed` is asked once this check's turn has come, so tries that waited in line
+        are not let through by a limit that was read before them."""
+        if self._inside > self._max_waiting:
+            return Verdict.BUSY
+        self._inside += 1
+        try:
+            async with self._lock:
+                if allowed is not None and not allowed():
+                    return Verdict.LIMITED
+                right = await asyncio.to_thread(self._expected.matches, password)
+                return Verdict.RIGHT if right else Verdict.WRONG
+        finally:
+            self._inside -= 1

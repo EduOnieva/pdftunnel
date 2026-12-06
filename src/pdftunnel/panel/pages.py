@@ -21,7 +21,7 @@ from pdftunnel.panel.address import document_folder
 from pdftunnel.panel.files import Writer
 from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY
 from pdftunnel.panel.limiter import SignInLimit
-from pdftunnel.panel.password import PasswordChecker
+from pdftunnel.panel.password import PasswordChecker, Verdict
 from pdftunnel.panel.session import Session, Sessions, language_cookie, session_cookie
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
@@ -153,7 +153,11 @@ def document_page(
     document is made by hand and has no form; a broken one can only go to the trash."""
     texts = words_of(request, deps)
     document = entry.document
-    editable = document is not None and not document.is_dir and document.file is not None
+    # A broken document has one button, the trash: also when its route.yaml can be read (its
+    # host name left hosts:, its address is taken). Its form would offer only the valid host
+    # names, and a plain Save would move it to the first of them
+    whole = document is not None and not entry.broken
+    editable = whole and document is not None and not document.is_dir
     if values is None and document is not None:
         values = {
             "title": document.title or "",
@@ -177,7 +181,7 @@ def document_page(
         opens=_counts(deps.paths).get(entry.id, 0),
         meaning=texts["panel.opens.meaning"].format(seconds=deps.source.config.cache.max_age),
         editable=editable,
-        switchable=document is not None,
+        switchable=whole,
         enabled=document is not None and document.enabled,
         values=values or {},
         errors=errors or {},
@@ -185,6 +189,33 @@ def document_page(
         hosts=host_choices(deps),
         **upload_limit(deps, texts),
     )
+
+
+def trash_rows(deps: PanelDeps, texts: dict[str, str]) -> list[dict[str, Any]]:
+    """What the trash page lists, newest first."""
+    days = deps.source.config.panel.trash_days
+    ids = {entry.id for entry in deps.source.documents.entries}
+    rows = []
+    for item in deps.writer.entries():
+        # A file comes back into its document; without it, it can only be removed
+        orphan = item.kind == "file" and item.doc_id not in ids
+        try:
+            removed_on = (item.time + timedelta(days=days)).strftime("%Y-%m-%d")
+        except OverflowError:  # a folder made by hand, named for the end of the calendar
+            removed_on = ""
+        rows.append(
+            {
+                "name": item.name,
+                "kind": item.kind,
+                "id": item.doc_id,
+                "label": item.label,
+                "deleted": item.time.strftime("%Y-%m-%d %H:%M UTC"),
+                "removed_on": removed_on,
+                "restorable": item.kind in ("document", "file") and not orphan,
+                "note": texts["panel.error.no_document"] if orphan else "",
+            }
+        )
+    return rows
 
 
 def not_found() -> Response:
@@ -366,12 +397,16 @@ def register_pages(app: FastAPI, deps: PanelDeps) -> None:
             return response
 
         # Asked again once the check's turn has come: tries that waited in line are counted
-        correct = await deps.checker.check(
+        verdict = await deps.checker.check(
             form.get("password", ""), allowed=lambda: deps.limit.wait_seconds(address) == 0
         )
-        if correct is None:
+        if verdict is Verdict.BUSY:
+            busy = login_page(request, 503, message=texts["panel.login.busy"])
+            busy.headers["retry-after"] = "5"
+            return busy
+        if verdict is Verdict.LIMITED:
             return wait_page(deps.limit.wait_seconds(address))
-        if not correct:
+        if verdict is Verdict.WRONG:
             deps.limit.failed(address)
             deps.actions.record("login_failed", address)
             return login_page(request, 403, message=texts["panel.login.wrong"])
@@ -408,26 +443,8 @@ def register_pages(app: FastAPI, deps: PanelDeps) -> None:
 
     @app.api_route("/trash", methods=["GET", "HEAD"], include_in_schema=False)
     async def trash(request: Request) -> Response:
-        texts = words_of(request, deps)
-        days = deps.source.config.panel.trash_days
-        ids = {entry.id for entry in deps.source.documents.entries}
-        entries = []
-        for item in await asyncio.to_thread(deps.writer.entries):
-            # A file comes back into its document; without it, it can only be removed
-            orphan = item.kind == "file" and item.doc_id not in ids
-            entries.append(
-                {
-                    "name": item.name,
-                    "kind": item.kind,
-                    "id": item.doc_id,
-                    "label": item.label,
-                    "deleted": item.time.strftime("%Y-%m-%d %H:%M UTC"),
-                    "removed_on": (item.time + timedelta(days=days)).strftime("%Y-%m-%d"),
-                    "restorable": item.kind in ("document", "file") and not orphan,
-                    "note": texts["panel.error.no_document"] if orphan else "",
-                }
-            )
-        return render(request, deps, "trash.html", "panel.nav.trash", entries=entries)
+        rows = await asyncio.to_thread(trash_rows, deps, words_of(request, deps))
+        return render(request, deps, "trash.html", "panel.nav.trash", entries=rows)
 
     @app.api_route("/log", methods=["GET", "HEAD"], include_in_schema=False)
     async def action_log(request: Request) -> Response:

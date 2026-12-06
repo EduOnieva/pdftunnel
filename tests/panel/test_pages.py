@@ -311,3 +311,33 @@ class TestTheLogPage:
 
     async def test_empty(self, signed):
         assert "Nada todavía." in (await signed.get("/log")).text
+
+
+async def test_a_full_line_of_sign_ins_answers_at_once(client, deps, monkeypatch, paths):
+    """One is being checked and ten wait: one more is told to come back, and is not counted
+    as a wrong password."""
+    import asyncio
+    import threading
+
+    from pdftunnel.panel import password as module
+
+    gate = threading.Event()
+
+    def held(self, password):
+        gate.wait(5)
+        return password == PASSWORD
+
+    monkeypatch.setattr(module.PasswordHash, "matches", held)
+    waiting = [
+        asyncio.create_task(client.post("/login", data={"password": "wrong"})) for _ in range(11)
+    ]
+    await asyncio.sleep(0.2)
+    busy = await client.post("/login", data={"password": PASSWORD})
+    assert busy.status_code == 503 and busy.headers["retry-after"] == "5"
+    assert "Demasiados intentos de entrada a la vez." in busy.text
+    assert 'type="password"' in busy.text  # the form is there, to try again
+    assert_panel_headers(busy)
+    gate.set()
+    # They all came from one address: five are checked, then that address has to wait
+    assert [r.status_code for r in await asyncio.gather(*waiting)] == [403] * 5 + [429] * 6
+    assert len(log_lines(paths)) == 5  # the one that was sent away was never checked

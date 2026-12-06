@@ -436,3 +436,54 @@ class TestIncoming:
 
     def test_no_incoming_folder(self, paths, clock):
         assert Writer(paths, clock).clean_incoming() == 0
+
+
+class TestWhatTheThirdReviewFound:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "20261399T101200Z-odd-0dd1",  # month 13, day 99
+            "20260230T101200Z-odd-0dd1",  # a day that does not exist
+            "20261203T256199Z-odd-0dd1",  # hour 25
+            "00000101T000000Z-odd-0dd1",  # year 0
+        ],
+    )
+    def test_fourteen_digits_that_are_no_date_are_not_an_entry(self, writer, paths, name):
+        """One such folder made the trash page answer 500 and ended the daily clean-up."""
+        (paths.trash_dir / name).mkdir(parents=True)
+        writer.delete("download-a1b2", keep=True)
+        assert writer.entry(name) is None
+        assert [entry.doc_id for entry in writer.entries()] == ["download-a1b2"]
+        assert writer.purge_old(0) == ["20261203T101200Z-download-a1b2"]
+        assert (paths.trash_dir / name).is_dir()  # left alone: the panel did not make it
+
+    def test_a_name_at_the_end_of_the_calendar_is_an_entry_like_any_other(self, writer, paths):
+        (paths.trash_dir / "99991231T235959Z-edge-3dg3").mkdir(parents=True)
+        (entry,) = writer.entries()
+        assert entry.kind == "unknown" and entry.time.year == 9999
+        assert writer.purge_old(30) == []
+
+    @pytest.mark.parametrize(
+        ("letter", "bytes_each"), [("x", 1), ("ñ", 2), ("漢", 3), ("\U00020000", 4)]
+    )
+    def test_a_stored_name_fits_a_file_system(self, writer, paths, letter, bytes_each):
+        """100 characters at most, and 240 bytes at most: 96 Chinese letters are 288 bytes,
+        and a file system takes 255."""
+        assert letter.isalnum() and len(letter.encode()) == bytes_each
+        name = clean_file_name(letter * 300 + ".pdf")
+        assert len(name) <= 100 and len(name.encode()) <= 240 and name.endswith(".pdf")
+        assert name.startswith(letter * 50)  # cut, not thrown away
+        writer.create("long-l0ng", upload(writer), new_document(file=name))
+        assert (paths.routes_dir / "long-l0ng" / name).read_bytes() == PDF
+
+    def test_at_the_start_everything_in_incoming_goes(self, writer, paths):
+        """Nothing can be arriving yet, and there is one writer: what a stop or a crash cut
+        is a leftover whatever its age."""
+        fresh = paths.incoming_dir / "just-now.part"
+        fresh.write_bytes(b"cut by a stop a second ago")
+        half = paths.incoming_dir / "half-h4lf"
+        half.mkdir()
+        (half / "x.pdf").write_bytes(PDF)
+        assert writer.clean_incoming() == 0  # the daily run leaves what is under an hour old
+        assert writer.clean_incoming(0) == 2
+        assert list(paths.incoming_dir.iterdir()) == []

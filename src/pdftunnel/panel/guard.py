@@ -11,6 +11,8 @@ A small form is read here, never past 64 KiB, and handed on already parsed. An u
 read here: its handler checks the `csrf` field when it arrives, before the file.
 """
 
+import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, MutableMapping
@@ -106,6 +108,15 @@ def parse_form(body: bytes) -> dict[str, str]:
     return {name: values[0] for name, values in fields.items()}
 
 
+def _origin_host(origin: str) -> str | None:
+    """The host (and port) of an Origin header; None for one that cannot be read as an
+    address, which is then a foreign one like any other."""
+    try:
+        return urlsplit(origin).netloc.lower()
+    except ValueError:
+        return None
+
+
 async def _empty_body() -> Message:
     return {"type": "http.request", "body": b"", "more_body": False}
 
@@ -157,6 +168,12 @@ class Guard:
                 await _plain(send_wrapper, refusal)
             else:
                 await self.app(scope, receive, send_wrapper)
+        except asyncio.CancelledError:
+            # The stop cut this request short, after its short wait. It is answered and ends
+            # here: raised further, it would be a traceback in the log at every such stop
+            if not status:
+                with contextlib.suppress(Exception):
+                    await _plain(send_wrapper, RefusedError(503, "Stopping"))
         except Exception:
             if status:
                 raise  # the answer has begun; the server closes the connection
@@ -197,7 +214,7 @@ class Guard:
         if method != "POST":
             return receive
         origin = header(scope, b"origin")
-        if origin is not None and urlsplit(origin).netloc.lower() != panel_host:
+        if origin is not None and _origin_host(origin) != panel_host:
             raise RefusedError(403, "Forbidden")
         if self._uploads(path):
             return receive  # its handler meets the csrf field in the stream, before the file

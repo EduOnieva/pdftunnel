@@ -8,6 +8,7 @@ from pdftunnel.panel import password as module
 from pdftunnel.panel.password import (
     HashLineError,
     PasswordChecker,
+    Verdict,
     hash_password,
     parse_hash_line,
     password_bytes,
@@ -106,7 +107,7 @@ async def test_one_check_at_a_time(monkeypatch):
     monkeypatch.setattr(module.PasswordHash, "matches", slow_matches)
     checker = PasswordChecker(parse_hash_line(LINE))
     results = await asyncio.gather(*(checker.check(PASSWORD) for _ in range(5)), checker.check("x"))
-    assert results == [True] * 5 + [False]
+    assert results == [Verdict.RIGHT] * 5 + [Verdict.WRONG]
     assert most == 1
 
 
@@ -126,7 +127,7 @@ async def test_the_check_runs_in_a_thread_and_the_loop_keeps_turning(monkeypatch
             ticks += 1
 
     ticker = asyncio.create_task(tick())
-    assert await PasswordChecker(parse_hash_line(LINE)).check(PASSWORD)
+    assert await PasswordChecker(parse_hash_line(LINE)).check(PASSWORD) is Verdict.RIGHT
     ticker.cancel()
     assert ticks >= 3
 
@@ -144,12 +145,33 @@ async def test_the_limit_is_asked_when_the_turn_comes(monkeypatch):
     checker = PasswordChecker(parse_hash_line(LINE))
     failures = 0
 
-    async def one_try() -> bool | None:
+    async def one_try() -> Verdict:
         nonlocal failures
-        result = await checker.check("wrong", allowed=lambda: failures < 5)
-        if result is False:
+        verdict = await checker.check("wrong", allowed=lambda: failures < 5)
+        if verdict is Verdict.WRONG:
             failures += 1
-        return result
+        return verdict
 
     results = await asyncio.gather(*(one_try() for _ in range(6)))
-    assert results.count(False) == 5 and results.count(None) == 1 and checked == 5
+    assert results.count(Verdict.WRONG) == 5 and results.count(Verdict.LIMITED) == 1
+    assert checked == 5
+
+
+async def test_at_most_ten_checks_wait_in_line(monkeypatch):
+    """Behind 150 wrong tries from 150 addresses a real sign-in waited 13 seconds. One is
+    being checked, ten wait, and one more is told to come back: it is not checked at all."""
+    checked = 0
+
+    def slow_matches(self, password):
+        nonlocal checked
+        checked += 1
+        time.sleep(0.01)
+        return False
+
+    monkeypatch.setattr(module.PasswordHash, "matches", slow_matches)
+    checker = PasswordChecker(parse_hash_line(LINE))
+    results = await asyncio.gather(*(checker.check("wrong") for _ in range(40)))
+    assert results.count(Verdict.WRONG) == 11 and results.count(Verdict.BUSY) == 29
+    assert checked == 11
+    # The line empties again: the next one is checked
+    assert await checker.check("wrong") is Verdict.WRONG

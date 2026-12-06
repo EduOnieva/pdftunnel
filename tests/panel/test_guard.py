@@ -442,3 +442,43 @@ class TestTheGuardAlone:
         assert await run(cookie=cookie, origin="https://evil.example") == 403 and read == 0
         assert await run(cookie=cookie, content_type="multipart/form-data; boundary=x") == 200
         assert seen["session"] == session and seen["first"]["body"] == b"the file" and read == 1
+
+
+class TestWhatTheThirdReviewFound:
+    @pytest.mark.parametrize("origin", ["http://[", "http://[::1", "https://[files.example.com"])
+    async def test_an_origin_that_cannot_be_read_is_a_foreign_one(self, client, origin, caplog):
+        """It answered 500 with a traceback, and the sign-in needs no session."""
+        with caplog.at_level(logging.ERROR):
+            response = await client.post(
+                "/login", data={"password": PASSWORD}, headers={"Origin": origin}
+            )
+        assert response.status_code == 403 and "set-cookie" not in response.headers
+        assert "Unexpected error" not in caplog.text
+
+    async def test_a_request_the_stop_cuts_is_answered_and_ends_quietly(self, deps):
+        import asyncio
+
+        from pdftunnel.panel.guard import Guard
+
+        started = asyncio.Event()
+
+        async def slow(scope, receive, send):
+            started.set()
+            await asyncio.sleep(60)
+
+        guard = Guard(slow, panel_host=lambda: PANEL, sessions=deps.sessions, rule=deps.rule)
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        scope = TestTheGuardAlone.scope("GET", "/login")
+        task = asyncio.create_task(guard(scope, receive, send))
+        await started.wait()
+        task.cancel()
+        await task  # no CancelledError leaves the guard
+        assert sent[0]["status"] == 503
+        assert dict(sent[0]["headers"])[b"cache-control"] == b"no-store"

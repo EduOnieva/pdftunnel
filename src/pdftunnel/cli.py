@@ -104,8 +104,13 @@ def hash_password_command() -> int:
     stderr. With a terminal it asks twice, without showing what is typed. Without one it reads
     one line and asks nothing: a prompt would warn there, and show the password."""
     if sys.stdin.isatty():
-        password = getpass.getpass("Password: ")
-        if getpass.getpass("Once more: ") != password:
+        try:
+            password = getpass.getpass("Password: ")
+            again = getpass.getpass("Once more: ")
+        except EOFError:
+            print("\nError: no password was given", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        if again != password:
             print("Error: the two are not the same", file=sys.stderr)
             return EXIT_CONFIG_ERROR
     else:

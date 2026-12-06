@@ -7,6 +7,7 @@ look at `routes/` is not trusted for a write: the folder is read again, inside t
 
 import asyncio
 import contextlib
+import logging
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ from pdftunnel.panel.pages import (
     host_choices,
     not_found,
     render,
+    trash_rows,
     upload_limit,
     words_of,
 )
@@ -33,6 +35,8 @@ from pdftunnel.panel.settings import Settings, changed_fields, read_settings
 from pdftunnel.panel.upload import UploadReader, UploadRefusedError, boundary_of
 from pdftunnel.store import Documents, DocumentStore, Entry, read_document
 from pdftunnel.web.middleware import client_ip
+
+log = logging.getLogger(__name__)
 
 MEBIBYTE = 1024 * 1024
 UPLOAD_PATH = re.compile(r"/new|/d/[^/]+/file")
@@ -114,15 +118,33 @@ async def _receive(request: Request, deps: PanelDeps, part: Path, on_fields: Any
         lambda token: deps.sessions.csrf_matches(session, token),
         on_fields,
     )
+    arrived = 0
     try:
         async for chunk in request.stream():
+            # Every byte counts, not only the file's: what follows the form's end, or a text
+            # field sent again and again, would otherwise be read without an end
+            arrived += len(chunk)
+            if arrived > limit + MEBIBYTE:
+                raise UploadRefusedError(413, "panel.error.too_big")
             reader.feed(chunk)
         reader.finish()
-    except (UploadRefusedError, ClientDisconnect):
+    except OSError as exc:
+        # The disk is full, or a folder is gone. Nothing stays behind: on a full disk the
+        # leftovers would keep it full
+        reader.close()
+        _discard(part)
+        raise _stored_nothing(exc) from exc
+    except BaseException:  # a refusal, a client that went away, a stop that cut the upload
         reader.close()
         _discard(part)
         raise
     return reader
+
+
+def _stored_nothing(exc: OSError) -> UploadRefusedError:
+    """A write the disk refused, as an answer for the person and one line for the log."""
+    log.error("Cannot store an upload: %s", exc.strerror or exc)
+    return UploadRefusedError(500, "panel.error.store")
 
 
 def register_changes(app: FastAPI, deps: PanelDeps) -> None:
@@ -238,25 +260,42 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
                 )
                 return new_page(request, 400, typed_values(seen), errors)
             doc_id = await asyncio.to_thread(writer.new_id, document.label)
-            await asyncio.to_thread(writer.create, doc_id, part, document)
+            try:
+                await asyncio.to_thread(writer.create, doc_id, part, document)
+            except OSError as exc:
+                _discard(part)
+                problem = error_text(request, _stored_nothing(exc))
+                return new_page(request, 500, typed_values(seen), problem=problem)
             deps.refresh()
         deps.actions.record("create", address_of(request), doc_id, f"{document.host}")
         return _to(f"/d/{doc_id}", "created")
 
     # ---- one document
 
-    def current(raw_id: str) -> tuple[str, Document | str]:
-        """The document of an address as it is on disk now: its id and what its route.yaml
-        gives. Raises `_Refused` when the address is not a document's."""
+    def current(raw_id: str) -> Entry:
+        """The document of an address as it is on disk now, checked against the others.
+        Raises `_Refused` when the address is not a document's."""
         folder = document_folder(deps.paths.routes_dir, raw_id)
         if folder is None or folder.is_symlink() or not folder.is_dir():
             raise _Refused(not_found())
-        return raw_id, read_document(folder)
+        entry = _fresh(deps).get(raw_id)
+        if entry is None:
+            raise _Refused(not_found())
+        return entry
+
+    def whole(raw_id: str) -> tuple[str, Document]:
+        """As `current`, for a document that is not broken. A broken one has one button, the
+        trash: also when its route.yaml can be read."""
+        entry = current(raw_id)
+        if entry.broken or entry.document is None:
+            raise _Refused(not_found())
+        return entry.id, entry.document
 
     def editable(raw_id: str) -> tuple[str, Document]:
-        """As `current`, for what only a document the panel made can do."""
-        doc_id, document = current(raw_id)
-        if isinstance(document, str) or document.is_dir or document.file is None:
+        """As `whole`, for what only a document with a file of its own can do: a folder
+        document is made by hand."""
+        doc_id, document = whole(raw_id)
+        if document.is_dir or document.file is None:
             raise _Refused(not_found())
         return doc_id, document
 
@@ -336,6 +375,10 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
         except _Refused as refused:
             _discard(part)
             return refused.response
+        except OSError as exc:
+            _discard(part)
+            errors = {"file": error_text(request, _stored_nothing(exc))}
+            return shown(request, doc_id, status=500, errors=errors)
         deps.actions.record("replace", address_of(request), doc_id, "file")
         return _to(f"/d/{doc_id}", "replaced")
 
@@ -355,9 +398,7 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
     async def switch(request: Request, raw_id: str, on: bool) -> Response:
         try:
             async with deps.changes:
-                doc_id, before = current(raw_id)
-                if isinstance(before, str):
-                    return not_found()  # a broken document can only go to the trash
+                doc_id, before = whole(raw_id)  # a broken document can only go to the trash
                 if on:
                     holder = _holder(_fresh(deps), before.host, before.path, doc_id)
                     if holder is not None:
@@ -386,7 +427,7 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
     async def delete(request: Request, raw_id: str) -> Response:
         try:
             async with deps.changes:
-                doc_id, _ = current(raw_id)
+                doc_id = current(raw_id).id
                 await asyncio.to_thread(writer.delete, doc_id, _keep(deps))
                 deps.refresh()
         except _Refused as refused:
@@ -405,14 +446,15 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
 
     def trash_problem(request: Request, key: str) -> Response:
         """Back to the trash page, with what went wrong on it."""
+        texts = words_of(request, deps)
         return render(
             request,
             deps,
             "trash.html",
             "panel.nav.trash",
             409,
-            entries=[],
-            problem=words_of(request, deps)[key],
+            entries=trash_rows(deps, texts),
+            problem=texts[key],
         )
 
     @app.post("/trash/{raw}/restore", include_in_schema=False)
@@ -471,9 +513,10 @@ def _typed_path(form: dict[str, str]) -> str:
     return typed if typed.startswith("/") or not typed else f"/{typed}"
 
 
-async def housekeeping(deps: PanelDeps) -> None:
+async def housekeeping(deps: PanelDeps, start: bool = False) -> None:
     """At the start and then once a day: empty the trash of what is older than
-    `panel.trash_days`, and remove what unfinished uploads left behind an hour ago or more.
+    `panel.trash_days`, and remove what unfinished uploads left behind: at the start all of
+    it, since nothing can be arriving yet, later what is an hour old or more.
     In a thread: removing a big folder is slow, and `/healthz` must keep answering."""
     with contextlib.suppress(OSError):
         days = deps.source.config.panel.trash_days
@@ -481,4 +524,4 @@ async def housekeeping(deps: PanelDeps) -> None:
             removed = await asyncio.to_thread(deps.writer.purge_old, days)
         for name in removed:
             deps.actions.record("purge", "-", name.partition("-")[2], "older than trash_days")
-        await asyncio.to_thread(deps.writer.clean_incoming)
+        await asyncio.to_thread(deps.writer.clean_incoming, 0 if start else 3600)

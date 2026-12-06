@@ -163,8 +163,14 @@ async def run_admin(env: EnvSettings, paths: ConfigPaths) -> int:
             reload_once(steps, failures)
 
     async def daily() -> None:
+        start = True
         while True:
-            await housekeeping(deps)
+            try:
+                await housekeeping(deps, start=start)
+            except Exception:
+                # As for the reload: said once, and tomorrow's run still happens
+                log.exception("The clean-up of the trash failed; the next one is in a day")
+            start = False
             await asyncio.sleep(DAY_SECONDS)
 
     loop = asyncio.get_running_loop()

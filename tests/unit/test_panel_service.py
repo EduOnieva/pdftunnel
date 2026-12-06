@@ -146,3 +146,35 @@ async def test_refusals_come_before_anything_is_started(paths, monkeypatch):
         await run_admin(EnvSettings(), paths)
     assert len(info.value.problems) == 2
     assert not paths.secret_key_file.exists()  # no key is made for a panel that will not start
+
+
+async def test_a_clean_up_that_fails_does_not_end_the_panel(paths, monkeypatch, caplog):
+    """An error nothing expected in the clean-up is said once; the panel goes on."""
+
+    async def broken(deps, start=False):
+        raise RuntimeError("an odd folder")
+
+    monkeypatch.setattr("pdftunnel.panel.service.housekeeping", broken)
+    port = free_port()
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("PANEL_PASSWORD_HASH", LINE)
+    monkeypatch.setenv("WEB_BIND", "127.0.0.1")
+    monkeypatch.setenv("WEB_PORT", str(port))
+    paths.config_file.write_text(f"hosts: [{HOST}]\npanel:\n  host: localhost:{port}\n")
+    caplog.set_level(logging.INFO)
+    task = asyncio.create_task(run_admin(EnvSettings(), paths))
+    async with httpx.AsyncClient(base_url=f"http://localhost:{port}") as client:
+
+        async def healthy() -> bool:
+            try:
+                return (await client.get("/healthz")).status_code == 200
+            except httpx.ConnectError:
+                return False
+
+        await _until(healthy)
+        assert (await client.get("/login")).status_code == 200
+    os.kill(os.getpid(), signal.SIGTERM)
+    async with asyncio.timeout(10):
+        assert await task == 0
+    assert "The clean-up of the trash failed; the next one is in a day" in caplog.text
+    assert "RuntimeError: an odd folder" in caplog.text and "Stopped" in caplog.text
