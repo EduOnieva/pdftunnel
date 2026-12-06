@@ -171,6 +171,24 @@ class TestForgedRequests:
         login = await signed.post("/login", data={"password": PASSWORD}, headers={"Origin": origin})
         assert login.status_code == 403 and "set-cookie" not in login.headers
 
+    def test_the_referrer_policy_lets_a_browser_send_the_panels_origin(self):
+        """With `no-referrer` a browser sends `Origin: null` with every form it posts (the Fetch
+        standard, seen with Chrome 158), and the test above shows that `null` is refused: the
+        panel could not be used from a browser at all. No test without a browser can show
+        that, so the value itself is pinned here."""
+        assert HEADERS["referrer-policy"] == "same-origin"
+
+    async def test_a_sign_in_as_a_browser_sends_it(self, client):
+        """A form posted from the panel's own sign-in page carries the panel's origin."""
+        page = await client.get("/login")
+        assert page.headers["referrer-policy"] == "same-origin"
+        response = await client.post(
+            "/login",
+            data={"password": PASSWORD},
+            headers={"Origin": f"https://{PANEL}", "Referer": f"https://{PANEL}/login"},
+        )
+        assert response.status_code == 303 and "set-cookie" in response.headers
+
     @pytest.mark.parametrize(
         "origin", [f"https://{PANEL}", f"http://{PANEL}", f"https://{PANEL.upper()}"]
     )

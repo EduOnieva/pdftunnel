@@ -241,7 +241,13 @@ grep -qi '^location: /login' <<<"$REDIRECT" || panel_fail "the redirect does not
 grep -qi '^cache-control: no-store' <<<"$REDIRECT" || panel_fail "no Cache-Control on the redirect"
 status="$(panel -o /dev/null -w '%{http_code}' --data-urlencode 'password=not the password' "$BASE/login")"
 [ "$status" = 403 ] || panel_fail "a wrong password returned $status"
-SIGNED="$(panel -D - -o /dev/null --data-urlencode "password=$PASSWORD" "$BASE/login")"
+# As a browser posts the form: with the panel's own origin. A browser sends `Origin: null`
+# when the page's Referrer-Policy is no-referrer, and that is refused: so the value is checked
+grep -qi '^referrer-policy: same-origin' <<<"$(panel -D - -o /dev/null "$BASE/login")" ||
+  panel_fail "the sign-in page's Referrer-Policy is not same-origin"
+status="$(panel -o /dev/null -w '%{http_code}' -H 'Origin: null' --data-urlencode "password=$PASSWORD" "$BASE/login")"
+[ "$status" = 403 ] || panel_fail "a sign-in with Origin: null returned $status"
+SIGNED="$(panel -D - -o /dev/null -H "Origin: http://$PANEL_HOST" --data-urlencode "password=$PASSWORD" "$BASE/login")"
 grep -qi '^HTTP/1.1 303' <<<"$SIGNED" || panel_fail "the sign-in: $SIGNED"
 COOKIE="$(grep -i '^set-cookie: __Host-pdftunnel=' <<<"$SIGNED" | sed 's/^[^:]*: //; s/;.*//')"
 [ -n "$COOKIE" ] || panel_fail "no session cookie"

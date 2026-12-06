@@ -49,7 +49,10 @@ HEADERS = {
         "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     ),
     "x-frame-options": "DENY",
-    "referrer-policy": "no-referrer",
+    # Not `no-referrer`: with it a browser sends `Origin: null` with every form it posts, and
+    # rule 4 refuses that. With `same-origin` the panel's own forms carry the panel's origin,
+    # and another site still gets nothing
+    "referrer-policy": "same-origin",
     "cache-control": "no-store",
     "x-robots-tag": "noindex",
     "x-content-type-options": "nosniff",
