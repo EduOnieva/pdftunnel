@@ -77,8 +77,18 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   (`scrypt:n=65536,r=8,p=1:<salt>:<hash>`, one word): it asks twice at a silent prompt, or
   reads one line from a pipe. Give it to the panel through `FILE__PANEL_PASSWORD_HASH`.
 - `check-config` says what `admin` would refuse to start with.
+- The wiki has four new pages: the panel, the list page, behind a reverse proxy, and upgrading
+  from 1.x.
 
 ### Changed
+- `docker-compose.yaml` is now the two-container example: the public container with `routes/`
+  read-only, and the panel with the password hash as a secret and its port on `127.0.0.1`
+  only. Both have a memory limit: 512 MiB and 256 MiB. Its comments give the steps before the
+  first start: Docker makes a missing host path as a folder owned by root.
+- The README and the wiki are rewritten for 2.0. Two things they said in 1.x were wrong.
+  Cloudflare does not cache an address without a file ending, whatever its content type: it
+  needs one Cache Rule per host name, and without it `cache.max_age` only reaches the
+  visitor's browser. And a revalidation answered `304` is counted as an open.
 - A changed `config.yaml` or `site/pages.yaml` is read once two checks in a row see the same
   file, so a tool that replaces the file in steps is never read half-way. An edit arrives in 2
   to 4 seconds.

@@ -2,6 +2,10 @@
 - [[Installation]]
 - [[Cloudflare]]
 - [[Configuration]]
+- [[The panel]]
+- [[The list page]]
+- [[Behind a reverse proxy]]
+- [[Upgrading]]
 
 **Running it**
 - [[Operations]]

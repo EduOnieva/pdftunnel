@@ -7,7 +7,9 @@ tunnel under every host name, so the status endpoint is authenticated.
 
 `200 ok` while the tunnel has at least one registered connection; `503 tunnel <state>`
 otherwise, where the state is `starting`, `connecting`, `down` (cloudflared exited and a
-restart is scheduled) or `stopped`. Docker's `HEALTHCHECK` calls it every 30 seconds.
+restart is scheduled) or `stopped`. With `TUNNEL_MODE=external` there is no tunnel here, and
+the answer is `200 ok` while the web server answers. Docker's `HEALTHCHECK` calls it every 30
+seconds. The panel has the same address, and it always answers `200 ok`.
 
 ## GET /api/status
 
@@ -23,6 +25,7 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
 {
   "version": "2.0",
   "tunnel": {
+    "mode": "builtin",
     "cloudflared_version": "2026.10.7",
     "state": "connected",
     "connections": 2,
@@ -88,7 +91,8 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
 ```
 
 - `tunnel.restarts` counts cloudflared restarts since the container started;
-  `last_exit_code` and `last_error` describe the latest exit.
+  `last_exit_code` and `last_error` describe the latest exit. With `TUNNEL_MODE=external`,
+  `mode` and `state` are both `external` and the other fields of `tunnel` are `null`.
 - `config.error` is the problem with the latest edit of `config.yaml` while the previous
   configuration is in use, `null` when the file is fine. `config.documents` counts every
   document folder, the broken ones included; `config.broken` counts those. `config.pages` lists

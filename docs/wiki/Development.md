@@ -1,8 +1,8 @@
 # Development
 
 Python 3.13, FastAPI with uvicorn, pydantic for the configuration, PyJWT for the Access
-token, jinja2 for the two pages. The package is `pdftunnel` under `src/`, installed into a
-virtualenv with [uv](https://docs.astral.sh/uv/).
+token, jinja2 for the pages, python-multipart for the panel's uploads. The package is
+`pdftunnel` under `src/`, installed into a virtualenv with [uv](https://docs.astral.sh/uv/).
 
 ```bash
 make install   # uv sync --frozen
@@ -16,44 +16,65 @@ make smoke     # scripts/smoke.sh against that image
 
 ```
 src/pdftunnel/
-  app.py          the service: wires the parts, owns the signal handling and the shutdown order
-  cli.py          run, check-config, print-config, print-example-config, token, healthcheck
+  app.py          the public service: wires the parts, owns the signal handling and the stop order
+  cli.py          the subcommands
   paths.py        where files live under /config
+  store.py        reads routes/: one folder per document, and what is wrong with each
+  i18n.py         the texts, in English and Spanish
+  colors.py       the list page's derived colours and their contrast
   config/         schema.py (pydantic models, the path rules), env.py (variables, FILE__),
-                  loader.py (parse, validate, the example text, the watcher for hot reload)
+                  loader.py (parse, validate, the example text, the watcher), pages.py
+                  (site/pages.yaml)
   serve/          routes.py (URL to file, the safety checks), responses.py (headers, 304),
-                  counters.py (opens per route, persisted)
+                  counters.py (opens per document, persisted)
   access/         jwt.py (the Cloudflare Access token: key cache, verification)
   tunnel/         supervisor.py (cloudflared as a child process: start, relay, restart, stop)
   web/            app.py (the catch-all route), api.py, health.py, pages.py, middleware.py
-                  (security headers, access log), templates/, static/app.css
+                  (security headers, the visitor's address, access log), templates/, static/
+  panel/          the panel: guard.py (every request is checked), session.py, password.py,
+                  limiter.py, upload.py (the streamed upload), files.py (the only writer),
+                  address.py, changes.py, pages.py, actions.py, service.py, templates/, static/
+  migrate/        from a 1.x folder; v1.py holds the frozen 1.x models
 tests/
   unit/           one module per source module; a fake cloudflared in tests/fakes/bin and a
                   fake Access key pair in tests/fakes/access.py
-  web/            every endpoint through httpx against the ASGI app
+  web/            every public endpoint through httpx against the ASGI app
+  panel/          every page and form of the panel, the same way
 scripts/smoke.sh  the built image, as the compose file runs it, with a bogus token
 docs/wiki/        these pages; pushed to the GitHub wiki
 ```
 
-Two rules shape it. Everything a request can reach goes through `RouteTable.match`, which is
-the only place a URL becomes a path on disk, so the safety rules (under `files/`, no dotfiles,
-regular files only, symlinks resolved) live in one function with its own tests. And anything
-with a side effect (the child process, the key fetch, time) takes its dependency as a
-parameter, so the unit tests run in seconds with fakes and the smoke test is the only place a
-real image runs.
+A few rules shape it.
+
+- **One place turns a URL into a path on disk:** `RouteTable.match`, with one sibling in the
+  same module for the pictures of a list page. The safety rules (inside the document's own
+  folder, no dotfiles, regular files only, links resolved and checked again) live there with
+  their own tests. The panel has one such place of its own for the ids in its addresses.
+- **Anything with a side effect takes its dependency as a parameter** (the child process, the
+  key fetch, time, randomness), so the unit tests run in seconds with fakes and the smoke test
+  is the only place a real image runs.
+- **A broken edit never takes a public page down.** A broken `config.yaml` at startup is a
+  refusal; while running, the last good state stays. A broken document or list page is never a
+  refusal.
+- **The public process does not write documents.** The panel is the only writer.
+- **The public pages run no JavaScript** and load nothing from another origin.
 
 ## Tests
 
-- **Unit** (`tests/unit`): the schema's rules, the loader and the watcher, route matching
-  against a folder with traversal attempts and symlinks in both directions, the counters, the
+- **Unit** (`tests/unit`): the schema's rules, the loader and the watcher, the store, matching
+  against a folder with traversal attempts and links in both directions, the counters, the
   Access verifier with tokens signed by a generated key, the supervisor against the fake
-  binary (connect, exit with backoff, crash after connecting, a process that ignores SIGTERM),
-  the CLI, and the application started on a free port, reloaded, and stopped with a real
-  SIGTERM.
-- **Web** (`tests/web`): files with every header, Range, conditional requests, folder routes,
-  what must be 404, Access routes with and without a token, the counters, the pages and their
-  escaping, the status API's authentication and payload, the health check.
-- **Smoke** (`make smoke`): the image under the compose file's constraints with a bogus token.
+  binary, the list pages' settings and colours, `migrate`, the CLI, the panel's password,
+  session, sign-in limit, upload reader and writer, and the application started on a free
+  port, reloaded, and stopped with a real SIGTERM.
+- **Web** (`tests/web`): files with every header, Range, conditional requests, folder
+  documents, host names, what must be "not found", Access documents with and without a token,
+  the counters, the list page and its escaping, the status API, the health check.
+- **Panel** (`tests/panel`): the checks on every request, the sign-in, every form, uploads
+  that are too big, cut short or not a PDF, hostile names and ids, the trash.
+- **Smoke** (`make smoke`): the image under the compose file's constraints with a bogus
+  token: the public container, a run without its own connector, a run in a named time zone,
+  and the panel next to the public container with the split mounts.
 
 `filterwarnings = error`, so a deprecation fails the test that triggers it. Coverage is
 above 99 %; the gate is 85 %.
@@ -101,9 +122,9 @@ with its justification written out.
 
 ## Branches and releases
 
-Work happens on `develop`. `wip` is the scratch branch ahead of it. A release:
+Work happens on `develop`. `wip` is the scratch branch for trying things out. A release:
 
-1. Set `version` in `pyproject.toml` (two parts: after 1.0 comes 1.1) and turn the
+1. Set `version` in `pyproject.toml` (two parts: after 2.0 comes 2.1) and turn the
    changelog's *Unreleased* section into the version with the date.
 2. Commit on `develop`, merge `develop` into `main`, tag `vX.Y`, push both branches and the
    tag. The Release workflow refuses a tag that does not match the package version.

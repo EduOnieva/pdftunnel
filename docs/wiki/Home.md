@@ -1,22 +1,25 @@
 # pdftunnel
 
-Publish PDFs and other files from a folder through a Cloudflare Tunnel. One container, one
-volume, nothing published on your network.
+Publish PDFs from a folder through a Cloudflare Tunnel, with a small panel to upload them.
+Two containers from one image, nothing published on your network.
 
 The [README](https://github.com/EduOnieva/pdftunnel#readme) is the front page: what it does,
-the quick start, the configuration tables. This wiki holds the longer guides.
+the quick start, the tables of settings. This wiki holds the longer guides.
 
 ## Setting up
 
-- [[Installation]]: the compose file, the folder and its owner, secrets, the hardening, image
-  tags and updating.
-- [[Cloudflare]]: the tunnel and its public hostname, the cache, Cloudflare Access, step by
-  step.
-- [[Configuration]]: every environment variable and every `config.yaml` key, with examples.
+- [[Installation]]: the compose file, before the first start, the folders and their owner,
+  secrets, the hardening, image tags and updating.
+- [[Cloudflare]]: the tunnel and its entries, the cache and the Cache Rule, Cloudflare Access.
+- [[Configuration]]: every environment variable, `config.yaml`, `route.yaml`.
+- [[The panel]]: the password, where it must and must not be reachable, the trash, the log.
+- [[The list page]]: `pages.yaml` with every key, the pictures, search engines.
+- [[Behind a reverse proxy]]: without the built-in connector, and the visitor's address.
+- [[Upgrading]]: `pdftunnel migrate`, and the way back.
 
 ## Running it
 
-- [[Operations]]: replacing a file, logs, counters, the CLI, backing up `config/`.
+- [[Operations]]: replacing a file, logs, counters, the CLI, two machines, backing up.
 - [[Troubleshooting]]: message by message.
 - [[API]]: the status endpoint, with widgets for Homepage and Home Assistant.
 

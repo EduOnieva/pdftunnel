@@ -1,226 +1,258 @@
 # pdftunnel
 
-Publish PDFs and other files from a folder through a Cloudflare Tunnel.
+Publish PDFs from a folder through a Cloudflare Tunnel, with a small panel to upload them.
 Source, releases and changelog: https://github.com/EduOnieva/pdftunnel.
 The [wiki](https://github.com/EduOnieva/pdftunnel/wiki) has the longer guides: the Cloudflare
-side step by step, every configuration key, troubleshooting, the API.
+side step by step, every setting, the panel, the list page, troubleshooting, the API.
 
-One container, one volume. Drop a file under `config/files/`, give it a URL in
-`config/config.yaml`, and it is on your hostname: `https://docs.example.com/` opens the
-catalogue in the browser, with its download button. Your server publishes nothing on the LAN
-or the internet; cloudflared, inside the container, connects out to Cloudflare, and Cloudflare
-serves the visitors, with its cache and HTTPS in front.
+A person without technical knowledge opens the panel on a phone, uploads a PDF, and gets a
+link: `https://docs.example.com/price-list`. No YAML to edit and nothing to do at Cloudflare.
+Your server publishes nothing on the LAN or the internet; cloudflared connects out to
+Cloudflare, and Cloudflare serves the visitors, with HTTPS and its cache in front.
 
-- **Files are routes, not a folder listing.** Only what `config.yaml` names is reachable. The
-  old version you left next to the published one, the draft, the dotfile: all 404.
-- **Edit and done.** The configuration is re-read while the container runs. Replace the file,
-  change the route, no restart.
-- **The right headers.** PDFs open inline with the name you choose, accented characters
-  included; Range requests for the browser's viewer, ETag and Last-Modified for Cloudflare's
-  cache, `Cache-Control` you set.
-- **Secret links, folders, an index.** An unguessable path shares a document with whoever has
-  the link, no login. A folder route serves everything under it, with an optional file list.
-  An optional index page at `/` lists what you publish.
-- **Cloudflare Access aware.** A route with `access: true` is served only with a valid
+- **One folder per document.** Each document has its own folder under `config/routes/`, with
+  its file and a small `route.yaml`. Only the file a document names is reachable; the old
+  version next to it, the draft, the dotfile: all "not found".
+- **A panel with one password.** Upload, change the settings, replace the file, switch a
+  document off, delete it and bring it back from the trash. It is a second container, and no
+  tunnel entry leads to it.
+- **Several host names.** `config.yaml` lists the public host names; each document belongs to
+  one. A tunnel entry at Cloudflare is made once per host name; a new document needs nothing
+  there.
+- **A list page per host name.** A page at `/` that shows the documents you tick as cards,
+  with your title, colours and links. No JavaScript, nothing loaded from another site.
+- **Secret links.** An address nobody can guess shares a document with whoever has the link,
+  no login. Documents that are not on a list page ask search engines to stay away.
+- **The right headers.** PDFs open in the browser under the name you choose, accents
+  included; Range requests for the viewer, `ETag` and `Last-Modified`, and a `Cache-Control`
+  on every answer.
+- **With or without its own connector.** By default the container runs cloudflared itself.
+  With one setting it runs without it, behind a shared connector or a reverse proxy.
+- **Cloudflare Access aware.** A document with `access: true` is served only with a valid
   Access login: the token Cloudflare adds to the request is verified against your team's keys.
-- **Honest status.** `/healthz` reflects the tunnel's connection, `/api/status` gives
-  dashboards every route with its size, date and how many times it was opened.
-- **Safe defaults.** Unprivileged user, read-only container, no capabilities, the token
-  handed to cloudflared through its environment and never on a command line, the web server
-  bound to the loopback so only the tunnel reaches it, no pip in the image.
+- **Safe defaults.** Unprivileged user, read-only containers, no capabilities, the public side
+  can only read the documents, secrets come from the environment or a file, no pip in the
+  image.
 
 ## Quick start
 
-1. **Create the tunnel.** In [Zero Trust](https://one.dash.cloudflare.com/), *Networks* >
+1. **Create the tunnel.** In [Zero Trust](https://one.dash.cloudflare.com/), *Networking* >
    *Tunnels* > *Create a tunnel*, type *Cloudflared*, give it a name. Copy the token from the
-   install command (the long string after `--token`). Then add a *Public hostname*: the
-   subdomain you want, and as service **HTTP** `localhost:8080`.
+   install command (the long string after `--token`). On the tunnel's *Routes* tab add a
+   *Published application* for each host name you want: path **empty**, service URL
+   `http://localhost:8080`. Older screens call this a *Public hostname*.
 
-2. **Create the folder and the compose file.**
+2. **Make the folders, the settings and the password**, as the user the containers run as
+   (uid 1000 unless you set `user:`):
 
    ```bash
-   mkdir -p pdftunnel/config/files && cd pdftunnel
+   mkdir -p pdftunnel/config/{routes,site,state,panel} && cd pdftunnel
+   curl -fsSLO https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docker-compose.yaml
+   docker run --rm eduonieva/pdftunnel print-example-config > config/config.yaml
    printf 'TUNNEL_TOKEN=%s\n' 'eyJ...' > .env
+   docker run --rm -it eduonieva/pdftunnel hash-password
    ```
+
+   The last command asks for the panel's password twice and prints one line that starts with
+   `scrypt:`. Save that line as the file `panel_password_hash`.
+
+3. **Name your host names** in `config/config.yaml`:
 
    ```yaml
-   services:
-     pdftunnel:
-       image: eduonieva/pdftunnel:latest
-       container_name: pdftunnel
-       restart: unless-stopped
-       security_opt:
-         - no-new-privileges:true
-       cap_drop: [ALL]
-       read_only: true
-       tmpfs:
-         - /tmp
-       volumes:
-         - ./config:/config
-       environment:
-         - TUNNEL_TOKEN=${TUNNEL_TOKEN}
-         - TZ=Europe/Madrid
+   hosts:
+     - docs.example.com
+   panel:
+     host: files.example.com     # the one name the panel answers to
    ```
 
-   The container runs as user 1000. Create `config/` as yourself before the first start, or
-   add `user: "<your uid>:<your gid>"`; the
-   [Installation](https://github.com/EduOnieva/pdftunnel/wiki/Installation) page has the
-   details and the secrets-file alternative to `.env`.
+4. `docker compose up -d`. Put an HTTPS proxy on a private network in front of the panel's
+   port (the wiki's [The panel](https://github.com/EduOnieva/pdftunnel/wiki/The-panel) page
+   says why and how), open it, sign in, and upload the first PDF. Its page shows the link.
 
-3. **Drop the file and route it.** Copy `catalogue.pdf` into `config/files/`, start with
-   `docker compose up -d`, and edit the `config/config.yaml` that the first start wrote:
+Without the panel it works too: one container, `./config:/config`, and documents made by hand.
 
-   ```yaml
-   routes:
-     - path: /
-       file: catalogue.pdf
-       filename: "Catalogue 2026.pdf"
-   ```
+## A document
 
-4. Open `https://docs.example.com/`. The log (`docker logs pdftunnel`) shows the tunnel
-   connecting and every request.
-
-## Routes
-
-```yaml
-routes:
-  - path: /                              # the URL
-    file: catalogue.pdf                  # under config/files
-    filename: "Catalogue 2026.pdf"       # the name the browser shows and saves (default: the file's)
-    disposition: inline                  # inline (open in the browser) | attachment (download)
-
-  - path: /prices-k7f3q9x2               # a secret link: an unguessable path, no login
-    file: prices.pdf
-    listed: false                        # kept off the index page
-
-  - path: /docs/                         # a folder: config/files/docs/* at /docs/<name>
-    dir: docs
-    listing: true                        # a file list at /docs/ (default: false)
-    title: Documents                     # label on the index page
-
-  - path: /internal/                     # only through a Cloudflare Access login
-    dir: internal
-    access: true
+```
+config/routes/
+  price-list-k3f9/           the id: a readable part, a hyphen, 4 characters. It never changes
+    route.yaml
+    price-list.pdf
 ```
 
-- A file route answers one exact path. A folder route answers every regular file under its
-  folder, including sub-folders; dotfiles are never served, and a symlink is followed only
-  while it stays inside `config/files`.
-- `pdftunnel token` prints a random string for a secret link. Twelve lowercase characters
-  and digits is 4.7 quintillion possibilities; nobody guesses it, but anyone the link is
-  forwarded to can open it, which is the point.
-- `/healthz`, `/api/...` and `/_pdftunnel/...` belong to the application and cannot be routes.
-- A missing file is a 404 until it appears; the status API and `check-config` say which routes
-  point nowhere.
+```yaml
+host: docs.example.com       # one of config.yaml's hosts
+path: /price-list            # the address under that host
+file: price-list.pdf         # the file in this folder
+filename: "Price list 2027.pdf"   # the name the reader sees and saves
+disposition: inline          # inline (open in the browser) | attachment (download)
+title: Price list            # the label in the panel and on the list page
+description: "Valid until June."  # one line under the title on the list page
+video: https://video.example/watch/abc   # a link on the document's card
+listed: false                # true: on the list page, and open to search engines
+enabled: true                # false: "not found", nothing is deleted
+access: false                # true: only with a valid Cloudflare Access login
+```
+
+- The panel writes these files; you can also make them by hand. A broken one is reported and
+  left out, and every other document keeps working.
+- A **folder document** (`dir: files` in place of `file:`) serves every file you drop into
+  `routes/<id>/files/` under its address, at once, with an optional file list
+  (`listing: true`). The panel shows such a document and can switch it off or delete it, but
+  it is made and filled by hand.
+- `pdftunnel token` prints 22 random characters for a secret address. Nobody guesses it, but
+  anyone the link is forwarded to can open it, which is the point.
+- `/healthz`, `/api/...` and `/_pdftunnel/...` belong to the application and cannot be
+  addresses.
+- A file that is not there yet is "not found" until it arrives; nothing has to be reloaded.
 
 ## Configuration
 
-Settings come from two places: the environment for the process and the token, `config.yaml`
-for everything the visitors see. `config.yaml` is re-read within two seconds of a change. A
-broken edit is logged and ignored, the previous configuration stays in use and the status API
-carries the error; at startup a broken file is a refusal. Every key is described in the wiki's
-[Configuration](https://github.com/EduOnieva/pdftunnel/wiki/Configuration) page.
+Settings come from three places: the environment for the process and the secrets,
+`config.yaml` for the general settings, and `site/pages.yaml` for the list pages. A changed
+`config.yaml` or `pages.yaml` is in use 2 to 4 seconds after it was saved; a new or changed
+document within 2. A broken edit is reported and the last good state stays; at startup a
+broken `config.yaml` is a refusal, a broken document or list page is not. Every key is in the
+wiki's [Configuration](https://github.com/EduOnieva/pdftunnel/wiki/Configuration) page.
 
 ### Environment variables
 
-| Variable | Default | Detail |
-|---|---|---|
-| `TUNNEL_TOKEN` | required | The tunnel's token from Zero Trust |
-| `API_TOKEN` | | Bearer token that enables `/api/status` |
-| `TZ` | `Etc/UTC` | Timestamps in the log |
-| `LOG_LEVEL` | `INFO` | `DEBUG` \| `INFO` \| `WARNING` \| `ERROR` |
-| `WEB_BIND` | `127.0.0.1` | The interface the server listens on. `0.0.0.0` only to map the port for local testing: it bypasses Cloudflare and Access |
-| `WEB_PORT` | `8080` | The port cloudflared's public hostname points at (`localhost:8080`) |
-| `RELOAD_SECONDS` | `2` | How often `config.yaml` is checked |
-| `FILE__<VAR>` | | Read `<VAR>` from a file instead, e.g. `FILE__TUNNEL_TOKEN=/run/secrets/tunnel_token` |
+| Variable | Read by | Default | Detail |
+|---|---|---|---|
+| `TUNNEL_MODE` | public | `builtin` | `builtin`: runs its own cloudflared. `external`: none; a shared connector or a reverse proxy carries the requests in |
+| `TUNNEL_TOKEN` | public | | The tunnel's token. Required in `builtin` mode |
+| `PANEL_PASSWORD_HASH` | panel | | The line `pdftunnel hash-password` prints. Use `FILE__PANEL_PASSWORD_HASH` |
+| `TRUSTED_PROXIES` | both | | Addresses or networks of the proxies in front, with commas. The visitor's address is then read from `CLIENT_IP_HEADER` |
+| `CLIENT_IP_HEADER` | both | `x-forwarded-for` | The header a trusted proxy writes the visitor's address into; its last value counts |
+| `API_TOKEN` | public | | Bearer token that enables `/api/status` |
+| `TZ` | both | `Etc/UTC` | Timestamps in the log |
+| `LOG_LEVEL` | both | `INFO` | `DEBUG` \| `INFO` \| `WARNING` \| `ERROR` |
+| `WEB_BIND` | both | `127.0.0.1` for the public side with its own connector, otherwise `0.0.0.0` | The address the server listens on |
+| `WEB_PORT` | both | `8080` | |
+| `RELOAD_SECONDS` | both | `2` | How often the files are checked |
+| `FILE__<VAR>` | both | | Read `<VAR>` from a file instead, e.g. `FILE__TUNNEL_TOKEN=/run/secrets/tunnel_token` |
 
 A value in `environment:` is readable by anyone who can run `docker inspect`. The `FILE__`
-form with a file mounted read-only, or declared under Compose's `secrets:`, keeps the token out
-of it.
+form, with a file declared under Compose's `secrets:`, keeps a secret out of it.
 
 ### config.yaml
 
 ```yaml
-routes: []          # see above
+hosts:                # the public host names. A request under any other name is "not found"
+  - docs.example.com
 site:
-  title: pdftunnel  # the index page's title
-  index: false      # true: a page at / listing the routes marked `listed`, unless / is a route
+  language: en        # en | es: the language of the public pages
 cache:
-  max_age: 300      # seconds browsers and Cloudflare may cache a file. 0 disables caching
-access:             # only for routes with access: true
+  max_age: 300        # seconds browsers and Cloudflare may cache a file. 0 disables caching
+access:               # only for documents with access: true
   team_domain: myteam.cloudflareaccess.com
   audience: "<the Access application's AUD tag>"
+panel:                # only read by the panel
+  host: files.example.com
+  language: es        # es | en: the language the panel opens in
+  upload_max_mb: 100
+  trash_days: 30      # days a deleted document or a replaced file is kept. 0: none
+  session_days: 7     # days a sign-in lasts
 ```
 
-A file behind Access is always sent with `Cache-Control: private, no-store`, whatever
-`max_age` says, so a shared cache never hands it to the next visitor.
+## The panel
+
+`pdftunnel admin`, the same image with `command: ["admin"]`. One password, no users. It
+answers only under `panel.host`, speaks plain HTTP, and must sit behind an HTTPS proxy on a
+private network: **no tunnel entry may lead to its container**. Uploads are read as they
+arrive and never held in memory; what is deleted or replaced goes to a trash for
+`panel.trash_days`. The wiki's [The panel](https://github.com/EduOnieva/pdftunnel/wiki/The-panel)
+page has the password, the mounts, the trash, the log and how to end every session.
+
+## The list page
+
+A host name with a block in `config/site/pages.yaml` gets a page at `/` that shows its
+listed documents as cards. `pdftunnel print-example-pages` prints a commented example with
+every key. The wiki's
+[The list page](https://github.com/EduOnieva/pdftunnel/wiki/The-list-page) page has the rest,
+including where your pictures go: pdftunnel ships no logos of social networks.
 
 ## Cloudflare
 
-- **The tunnel** is the only way in. The public hostname's service is `http://localhost:8080`;
-  cloudflared and the server share the container's loopback. No port is published, and the
-  compose file has none.
-- **The cache.** Cloudflare caches PDFs by default and honours `Cache-Control`. After replacing
-  a file, visitors see the new one within `max_age` seconds; to be immediate, purge the URL in
-  the dashboard (*Caching* > *Configuration* > *Purge by URL*).
+- **The tunnel entry.** One per host name, path empty, service `http://localhost:8080`.
+  cloudflared and the server share the container's loopback; no port is published.
+- **The cache: the ending of the address decides.** Cloudflare caches by the file ending of
+  the URL, not by the content type. `/price-list.pdf` is cached; `/price-list` is not, and
+  shows `cf-cache-status: DYNAMIC`. One **Cache Rule** per host name makes every address
+  eligible. Without that rule `cache.max_age` only reaches the visitor's browser, and "purge
+  the URL" does nothing. The wiki's
+  [Cloudflare](https://github.com/EduOnieva/pdftunnel/wiki/Cloudflare) page gives the rule.
+- **After replacing a file** with the rule on, Cloudflare may show the old one for up to
+  `max_age` seconds. Purge the URL in the dashboard to be immediate.
 - **Access.** For a document that must sit behind a login, create an Access application for
-  the hostname (or a path on it) in Zero Trust, copy its *Application Audience (AUD) Tag* into
-  `access.audience`, your team domain into `access.team_domain`, and mark the routes
-  `access: true`. Cloudflare enforces the login; pdftunnel verifies the token it adds to each
+  the host name, copy its *Application Audience (AUD) Tag* into `access.audience`, your team
+  domain into `access.team_domain`, and write `access: true` into the document's `route.yaml`
+  by hand. Cloudflare enforces the login; pdftunnel verifies the token it adds to each
   request, so the file is not served if the policy is missing or the container is reached
   another way.
-- The wiki's [Cloudflare](https://github.com/EduOnieva/pdftunnel/wiki/Cloudflare) page walks
-  through each screen.
 
 ## Endpoints
 
 | Endpoint | What it does |
 |---|---|
-| `GET /healthz` | 200 while the tunnel is connected, 503 with the state otherwise (Docker's HEALTHCHECK) |
-| `GET /api/status` | Version, cloudflared version, tunnel state and connections, every route with size, date, existence and open count; needs `Authorization: Bearer <API_TOKEN>` or a Cloudflare Access login |
-| `GET /` | The index page when `site.index` is on and `/` is not a route |
-| `GET /_pdftunnel/app.css` | The pages' stylesheet; `custom.css` in the config folder is loaded after it |
+| `GET /healthz` | 200 while the tunnel is connected (in `external` mode: while the server answers), 503 with the state otherwise. Docker's HEALTHCHECK |
+| `GET /api/status` | Version, tunnel state, the host names, and every document with its size, date and opens; needs `Authorization: Bearer <API_TOKEN>` or a Cloudflare Access login |
+| `GET /` | A host name's list page, when it has one and no document lives at `/` |
+| `GET /_pdftunnel/...` | The pages' stylesheets, your `custom.css`, and the pictures of `site/` |
 
-A route is "opened" once per request without a `Range` header; a browser's PDF viewer then
-fetches pieces, which are not counted again. Counts persist in `config/state/counters.json`.
-The wiki's [API](https://github.com/EduOnieva/pdftunnel/wiki/API) page has examples for
-Homepage and Home Assistant.
+Only `GET` and `HEAD` are answered. An **open** is a request for the whole file that reached
+pdftunnel. With Cloudflare's cache on, repeated views within `cache.max_age` are answered by
+Cloudflare and are not counted. Counts are kept by document id in
+`config/state/counters.json`. The wiki's
+[API](https://github.com/EduOnieva/pdftunnel/wiki/API) page has examples for Homepage and
+Home Assistant.
 
 ## Operations
 
-- **Logs.** The application logs to stdout: one line per request with the visitor's address as
-  Cloudflare saw it, cloudflared's own lines, and the configuration reloads. `docker logs
-  pdftunnel`; the compose file rotates them.
-- **State.** Everything is under `config/`: `config.yaml`, `files/`, `state/counters.json`
-  and the optional `custom.css`. Back that folder up and the container is disposable.
+- **Logs.** Both containers log to stdout: one line per request with the visitor's address,
+  the host name and the path; cloudflared's own lines; what was reloaded; and what was done
+  in the panel. `docker logs pdftunnel`; the compose file rotates them.
+- **State.** Everything is under `config/`: `config.yaml`, `routes/` (with the trash inside),
+  `site/`, `state/counters.json` and `panel/`. Back that folder up and the containers are
+  disposable. A backup can leave out `routes/.incoming/` and `panel/secret.key`.
 - **Updating.** `docker compose pull && docker compose up -d`. Image tags follow the
-  branches: `latest` is `main`, which moves at releases; `1.0` pins a release and `1` its
+  branches: `latest` is `main`, which moves at releases; `2.0` pins a release and `2` its
   newest; `develop` is the `develop` branch. On Docker Hub (`eduonieva/pdftunnel`) and GHCR
   (`ghcr.io/eduonieva/pdftunnel`), for amd64 and arm64. The release tags are rebuilt every
-  Monday from the same code, so fixes in the Python base image and Alpine packages arrive with
-  a `pull`, and so does the newest cloudflared, which every build takes from Cloudflare's own
-  image. To update cloudflared on a day other than Monday, run the *Release* workflow by hand
-  in the repository's *Actions* tab, then `pull`. The startup log and `/api/status` say which
-  cloudflared version is running.
-- **CLI.** `docker exec pdftunnel pdftunnel check-config | print-config |
-  print-example-config | token [--length N] | healthcheck`.
+  Monday from the same code, so fixes in the base image arrive with a `pull`, and so does
+  the newest cloudflared.
+- **CLI.** `docker exec pdftunnel pdftunnel check-config | list | print-config |
+  print-example-config | print-example-pages | token | healthcheck`, and on their own
+  `hash-password` and `migrate`. `check-config` and `list` print every address, the secret
+  ones too.
 - **Something wrong.** The wiki's
   [Troubleshooting](https://github.com/EduOnieva/pdftunnel/wiki/Troubleshooting) page goes
   message by message.
 
+## Upgrading from 1.x
+
+2.0 is a breaking release: a 1.x `config/` folder does not start under it. First pin the
+running container to `eduonieva/pdftunnel:1.1`, because `latest` now means 2.0. Then
+`pdftunnel migrate` turns the folder into the new layout: it prints its plan first and acts
+only with `--no-dry-run`. The wiki's
+[Upgrading](https://github.com/EduOnieva/pdftunnel/wiki/Upgrading) page has
+the steps and the way back.
+
 ## Security
 
-The container runs as an unprivileged user, read-only, with every capability dropped and
-`no-new-privileges`. The web server binds to the loopback, so the only way in is the tunnel.
-Every served path is resolved and checked to stay under `config/files`; dotfiles and
-unrouted files are invisible. Responses carry `X-Content-Type-Options: nosniff` and a
-referrer policy; the HTML pages carry a strict Content-Security-Policy and refuse framing. The
-status API is off unless a token enables it, since it names your files. Security reports go
-through [`SECURITY.md`](https://github.com/EduOnieva/pdftunnel/blob/main/SECURITY.md).
+The promise: only switched-on documents are reachable, each under its own host name and
+address; the public process cannot change them; no public entry leads to the panel, and it has
+one password. Both containers run as an unprivileged user, read-only, with every capability
+dropped and `no-new-privileges`. Every served path is resolved and checked to stay inside the
+document's own folder; dotfiles and files no document names are invisible. Every answer
+carries `X-Content-Type-Options: nosniff`, a referrer policy and a `Cache-Control`; the pages
+carry a strict Content-Security-Policy and refuse framing. The status API is off unless a
+token enables it, since it names your documents. Security reports go through
+[`SECURITY.md`](https://github.com/EduOnieva/pdftunnel/blob/main/SECURITY.md).
 
-What it does not do: there is no login of its own. Public documents are public; a secret link
-is as private as the people who have it; anything that must require a login goes behind
-Cloudflare Access.
+What it does not do: the public side has no login of its own. Public documents are public; a
+secret link is as private as the people who have it, and stops being secret once it is on a
+list page; anything that must require a login goes behind Cloudflare Access.
 
 ## Development
 
@@ -228,7 +260,7 @@ Cloudflare Access.
 make install   # uv sync
 make check     # lock check, ruff, mypy --strict, tests (coverage gate 85 %)
 make build     # docker build -t pdftunnel:dev .
-make smoke     # the image with a bogus token: files, headers, 404s, endpoints, a clean stop
+make smoke     # both containers from the image: documents, headers, the panel, a clean stop
 ```
 
 Work happens on the `develop` branch, which publishes the `develop` image on every push; a

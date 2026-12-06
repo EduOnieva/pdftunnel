@@ -1,98 +1,163 @@
 # Configuration
 
-Two sources: environment variables for the process and the token, `config.yaml` for what
-visitors see. The file is re-read within `RELOAD_SECONDS` of a change; a broken edit keeps the
-previous configuration in use and is reported once in the log (`config.yaml not reloaded,
-keeping the previous one: ...`) and in `/api/status` under `config.error`, until the next
-valid save. At startup a broken file is a refusal with exit code 2 and the problems listed
-one per line, each with its location: `routes[1].path: must start with /`.
+Four sources:
 
-`pdftunnel check-config` validates and lists the routes; `pdftunnel print-config` shows the
-effective configuration; `pdftunnel print-example-config` prints the commented template the
-first start writes.
+- environment variables, for the process and the secrets;
+- `config.yaml`, the general settings;
+- one `route.yaml` per document, in its own folder under `routes/`;
+- `site/pages.yaml`, the list pages ([[The list page]]).
+
+## How fast an edit arrives, and what a broken one does
+
+The files are checked every `RELOAD_SECONDS` (2 by default).
+
+- A new or changed **document** is in use within 2 seconds.
+- A changed **`config.yaml`** or **`pages.yaml`** is in use 2 to 4 seconds after it was saved:
+  it is read once two checks in a row see the same file. Tools replace a file in steps (git
+  deletes it, creates it, then writes into it), and a check can fall between two of them; a
+  file that is missing, empty or half-written at one check changes nothing.
+- A broken `config.yaml` at startup is a refusal with exit code 2 and the problems one per
+  line, each with its place: `hosts[1]: must be a host name ...`. While running, a broken
+  edit keeps the last good configuration and is reported once in the log (`config.yaml not
+  reloaded, keeping the previous one: ...`) and in `/api/status` under `config.error`.
+- A broken **document** is never a refusal: it is reported once (`routes/<id> is broken:
+  ...`), it is "not found", and every other document keeps working.
+- A broken **list page** is never a refusal either: only that host name's page is missing, or
+  keeps its last good version while running.
+
+`pdftunnel check-config` validates everything and lists the documents and the list pages;
+`pdftunnel list` shows the documents as a table; `pdftunnel print-config` shows the general
+settings in use. `check-config` and `list` print every address, the secret ones too.
 
 ## Environment variables
 
-| Variable | Default | Detail |
-|---|---|---|
-| `TUNNEL_TOKEN` | required | The tunnel's token. Blank counts as unset |
-| `API_TOKEN` | | Enables `/api/status`; the caller sends `Authorization: Bearer <token>`. Without it the endpoint is only reachable with a Cloudflare Access login, and 404 when Access is not configured either |
-| `TZ` | `Etc/UTC` | IANA name; timestamps in the log |
-| `LOG_LEVEL` | `INFO` | `DEBUG` adds who opened an Access route and the health checks to the log |
-| `WEB_BIND` | `127.0.0.1` | The interface uvicorn listens on. Only cloudflared needs to reach it; `0.0.0.0` is for mapping the port while testing |
-| `WEB_PORT` | `8080` | Must match the public hostname's service URL |
-| `RELOAD_SECONDS` | `2` | Polling interval for `config.yaml` |
-| `CONFIG_DIR` | `/config` | Where the volume is mounted. Change the volume, not this |
-| `CLOUDFLARED_BIN` | `/usr/local/bin/cloudflared` | For the test suite |
-| `FILE__<VAR>` | | Read `<VAR>` from the named file, trailing newline stripped. Wins over a plain `<VAR>` |
+| Variable | Read by | Default | Detail |
+|---|---|---|---|
+| `TUNNEL_MODE` | `run` | `builtin` | `builtin`: `run` starts and supervises its own cloudflared. `external`: no cloudflared; see [[Behind a reverse proxy]] |
+| `TUNNEL_TOKEN` | `run` | | The tunnel's token. Required in `builtin` mode; not used in `external` mode. Blank counts as unset |
+| `PANEL_PASSWORD_HASH` | `admin` | | The line `pdftunnel hash-password` prints. Required by `admin`. Use `FILE__PANEL_PASSWORD_HASH` |
+| `TRUSTED_PROXIES` | both | empty | Addresses or networks, with commas: `172.30.0.2, 10.0.0.0/8`. Plain text, not JSON. A network is written under its own first address: `172.30.0.7/24` is refused |
+| `CLIENT_IP_HEADER` | both | `x-forwarded-for` | The header that carries the visitor's address. Believed only from `TRUSTED_PROXIES`, and only its last value |
+| `API_TOKEN` | `run` | | Enables `/api/status`; the caller sends `Authorization: Bearer <token>` |
+| `TZ` | both | `Etc/UTC` | IANA name; timestamps in the log |
+| `LOG_LEVEL` | both | `INFO` | `DEBUG` adds who opened an Access document and the health checks |
+| `WEB_BIND` | both | `127.0.0.1` for `run` in `builtin` mode, otherwise `0.0.0.0` | The address the server listens on. `0.0.0.0` is an address to listen on, not one to connect to |
+| `WEB_PORT` | both | `8080` | |
+| `RELOAD_SECONDS` | both | `2` | How often the files are checked |
+| `CONFIG_DIR` | both | `/config` | Where the folder is mounted. Change the mounts, not this |
+| `CLOUDFLARED_BIN` | `run` | `/usr/local/bin/cloudflared` | For the test suite |
+| `FILE__<VAR>` | both | | Read `<VAR>` from the named file, white space around it removed. Wins over a plain `<VAR>` |
+
+Each container has its own environment, so each can have its own `TRUSTED_PROXIES` and
+`CLIENT_IP_HEADER`.
 
 ## config.yaml
 
 ```yaml
-routes:
-  - path: /
-    file: catalogue.pdf
-    filename: "Catalogue 2026.pdf"
-    disposition: inline
-    listed: true
-    access: false
-    title: Catalogue
-  - path: /docs/
-    dir: docs
-    listing: false
+hosts:
+  - docs.example.com
+  - catalogue.example.org
 site:
-  title: pdftunnel
-  index: false
+  language: en
 cache:
   max_age: 300
 access:
   team_domain:
   audience:
+panel:
+  host: files.example.com
+  language: es
+  upload_max_mb: 100
+  trash_days: 30
+  session_days: 7
 ```
 
-### routes
+`pdftunnel print-example-config` prints a commented version. The panel never writes this
+file.
 
-A list; order does not matter, except that a longer folder path wins over a shorter one
-(`/docs/manuals/` over `/docs/`), and a file route always wins over a folder route at the
-same URL.
+| Key | Default | Detail |
+|---|---|---|
+| `hosts` | empty | The public host names, lower case, without scheme, port or path. A request under any other name is "not found". An empty list is valid and serves nothing. No wildcards. A name with other letters is written in its `xn--` form, which is what a browser sends. `localhost` and an IPv4 address are fine for a local try |
+| `site.language` | `en` | `en` or `es`: the language of the folder listings, and the default for the list pages |
+| `cache.max_age` | `300` | Seconds in `Cache-Control: public, max-age=N` for files. `0` sends `no-cache`. See [[Cloudflare]] for what it reaches |
+| `access.team_domain` | | `myteam.cloudflareaccess.com`, or just `myteam` |
+| `access.audience` | | The Access application's AUD tag |
+| `panel.host` | | The one name the panel answers to. Required by `admin`. It may carry a port for a local try (`localhost:8081`) and must not be one of `hosts:` |
+| `panel.language` | `es` | `es` or `en`: the language the panel opens in |
+| `panel.upload_max_mb` | `100` | 1 to 2000 |
+| `panel.trash_days` | `30` | 0 to 365. Days a deleted document or a replaced file is kept; 0 keeps nothing |
+| `panel.session_days` | `7` | 1 to 90. Days a sign-in lasts |
+
+A 1.x file is refused, and its keys say where they moved: `routes:` to
+`routes/<id>/route.yaml`, `site.index` and `site.title` to `site/pages.yaml`
+([[Upgrading]]).
+
+## A document: `routes/<id>/route.yaml`
+
+```
+config/routes/
+  price-list-k3f9/
+    route.yaml
+    price-list.pdf
+```
+
+The folder's name is the document's **id**: a readable part, a hyphen and 4 characters from
+`a-z0-9`, all in lower case (`price-list-k3f9`, `catalogue-2027`). The id never changes; the
+address can. A folder whose name does not look like that is ignored with one warning in the
+log. Folders whose name starts with a dot (`.incoming`, `.trash`) are never documents.
+
+```yaml
+host: docs.example.com
+path: /price-list
+file: price-list.pdf
+filename: "Price list 2027.pdf"
+disposition: inline
+title: Price list
+description: "Valid until June."
+video: https://video.example/watch/abc
+listed: false
+enabled: true
+access: false
+created: "2026-12-03T10:12:00Z"
+updated: "2026-12-03T10:12:00Z"
+```
 
 | Key | Required | Detail |
 |---|---|---|
-| `path` | yes | The URL path. Starts with `/`; no `..`, `.`, empty segments, `?` or `#`. A folder route gets a trailing slash added; a file route loses one. `/healthz`, `/api`, `/_pdftunnel` and anything under them are reserved |
-| `file` | one of the two | A file under `config/files`, relative, no `..`, no dotfile in the path |
-| `dir` | one of the two | A folder under `config/files`, same rules. Every regular file under it is served at `path` + its relative path |
-| `filename` | | The name in `Content-Disposition`, shown by the viewer and used when saving. Any characters but `/`, `\`, `"` and control characters. Default: the file's own name. Ignored for folder routes |
-| `disposition` | | `inline` (default): the browser opens it, PDFs in the viewer with a download button. `attachment`: the browser saves it |
-| `listing` | | Folder routes only. `true`: a request for the folder's own path answers an HTML list of its files (not sub-folders). Default `false`: 404 |
-| `listed` | | `true` (default): shown on the index page. `false`: left off it, the usual choice for a secret link |
-| `access` | | `true`: served only with a valid Cloudflare Access token, and sent with `Cache-Control: private, no-store`. Needs the `access:` section |
-| `title` | | The label on the index page. Default: `filename`, then the file's name, then the path |
+| `host` | yes | One of `hosts:` |
+| `path` | yes | The address under that host. Starts with `/`; no `..`, `.`, empty parts, `?`, `#` or control characters. `/healthz`, `/api`, `/_pdftunnel` and anything under them are reserved |
+| `file` | one of the two | A file in this folder: a plain name, no slash, no dot at the start |
+| `dir` | one of the two | A folder in this folder: a **folder document**. Every regular file in it is served at `path` + its name, sub-folders included; dotfiles never |
+| `listing` | | Folder documents only. `true`: the folder's own address answers a list of its files |
+| `filename` | | The name the reader sees and saves. Default: the file's own name |
+| `disposition` | | `inline` (default): the browser opens it. `attachment`: the browser saves it |
+| `title` | | The label in the panel and on the list page, 1 to 120 characters. Default: `filename`, then the file's name; for a folder document its address |
+| `description` | | One line of up to 200 characters, under the title on the list page |
+| `video` | | An `https://` address, shown as a link on the document's card |
+| `listed` | | `true`: on its host name's list page, and open to search engines. `false` (default): on no page, and its answers carry `X-Robots-Tag: noindex`. A folder document needs `listing: true` as well to be on the list page |
+| `enabled` | | `false`: "not found"; nothing is deleted. Default `true` |
+| `access` | | `true`: served only with a valid Cloudflare Access token, and sent with `Cache-Control: private, no-store`. Needs the `access:` settings. By hand only |
+| `created`, `updated` | | Written by the panel. A time with or without quotes; a day alone is that day at 00:00 UTC. A hand-made file needs none |
 
-Two routes may serve the same file. The same path twice is an error.
+Notes:
 
-### site
+- **The same address twice.** Only documents that are switched on compete for an address. Of
+  two with the same `host` and `path`, the one whose id sorts first is served and the other is
+  reported as broken. The panel never makes such a clash.
+- **A missing file is not a broken document.** The address is "not found" until the file is
+  there, and nothing has to be reloaded when it arrives. `check-config`, `list` and the status
+  API say that it is missing.
+- **Links made by hand** are followed only inside the document's own folder, and never to a
+  dotfile or to `route.yaml`.
+- **The panel rewrites the file** when it saves a document: comments in a hand-made
+  `route.yaml` are lost then.
+- **`X-Robots-Tag: noindex`** is a request to search engines to leave a document out. It is
+  not a lock: AI crawlers and anyone with the link are handled at Cloudflare, or not at all.
 
-| Key | Default | Detail |
-|---|---|---|
-| `title` | `pdftunnel` | The index page's title |
-| `index` | `false` | `true`: `GET /` answers a page listing the `listed` routes, with size and date for files. If `/` is itself a route, the route wins and there is no index |
+## The pages' looks
 
-The pages load `/_pdftunnel/app.css` and, if `config/custom.css` exists, that file after it.
-Colours are CSS variables (`--bg`, `--fg`, `--muted`, `--card`, `--line`, `--accent`), with a
-dark variant under `prefers-color-scheme: dark`.
-
-### cache
-
-| Key | Default | Detail |
-|---|---|---|
-| `max_age` | `300` | Seconds in `Cache-Control: public, max-age=N` for files. `0` sends `no-cache`: every request is revalidated with a conditional request, answered 304 when the file has not changed |
-
-### access
-
-| Key | Detail |
-|---|---|
-| `team_domain` | `myteam.cloudflareaccess.com`, or just `myteam`. The token's issuer must be `https://<team_domain>` and the keys are fetched from it |
-| `audience` | The Access application's AUD tag, 64 hex characters |
-
-Both are required as soon as any route has `access: true`; otherwise the section may be left
-empty.
+Folder listings load `/_pdftunnel/app.css`, list pages `/_pdftunnel/page.css`. If
+`config/custom.css` exists, it is loaded after either. The two kinds of pages have different
+markup and different variable names: listings use `--bg`, `--fg`, `--muted`, `--card`,
+`--line`, `--accent`; list pages get their colours from `pages.yaml`. A `custom.css` written
+for the 1.x pages has rules for `main` and `h1` that now also hit a list page: check it.

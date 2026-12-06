@@ -1,0 +1,166 @@
+# The list page
+
+A list page is the page at `/` of one host name: a title, a few links, and one card per
+document that you chose to show there. It is made for a phone first, runs no JavaScript and
+loads nothing from another site: no web fonts, no counters, no embedded players.
+
+A host name gets a list page when it has a block in `config/site/pages.yaml`. Without the
+file, or without a block for it, `/` under that name is "not found" (unless a document lives
+there: a document at `/` wins over the page).
+
+```bash
+docker run --rm eduonieva/pdftunnel print-example-pages > config/site/pages.yaml
+```
+
+prints an example with every key and a comment on each. Nothing writes this file for you, and
+the panel never changes it.
+
+## pages.yaml
+
+```yaml
+docs.example.com:
+  title: Free guides
+  intro: Download them, keep them on your phone and share them.
+  description: Free guides in PDF.
+  language: en
+  logo: logo.png
+  image: preview.png
+  theme: auto
+  colors:
+    accent: "#C2185B"
+  colors_dark:
+    accent: "#F06292"
+  links:
+    - name: Example Social
+      url: https://social.example/someone
+      text: Follow me on Example Social
+      icon: social.svg
+    - name: Example Video
+      url: https://video.example/@someone
+  labels:
+    video: Video
+    empty: Nothing published yet.
+  order: newest
+  listed_by_default: true
+  search_engines: true
+  footer: "(c) Example"
+```
+
+One block per host name. The name must be one of `hosts:` in `config.yaml`. Give each name
+once: with the same name twice, YAML keeps the last block and says nothing.
+
+| Key | Default | Detail |
+|---|---|---|
+| `title` | required | The heading and the browser tab. 1 to 80 characters |
+| `intro` | | Under the title. Up to 300 characters |
+| `description` | `intro`, then `title` | For search engines and link previews. Up to 300 |
+| `language` | `site.language` | `en` or `es` |
+| `logo` | | A picture in `site/`: above the title, 72 px high, and the tab's icon |
+| `image` | | A picture in `site/` for link previews. PNG, JPEG or WebP, not SVG |
+| `theme` | `auto` | `auto` follows the device; `light`; `dark` |
+| `colors` | see below | Any of `accent`, `background`, `card`, `text`, `muted`, `border`, each written `"#RRGGBB"` |
+| `colors_dark` | see below | The same names, for the dark look |
+| `links` | none | Up to 8, shown in this order. The first one is the large button |
+| `links[].name` | required | Its name in the footer. 1 to 30 characters |
+| `links[].url` | required | Starts with `https://`. Up to 500 characters |
+| `links[].text` | the name | The button's text. Up to 60 |
+| `links[].icon` | | A picture in `site/`, 24 px, shown exactly as the file is |
+| `labels.video` | by language | The text of a card's video link. Up to 20 |
+| `labels.empty` | by language | Shown when no document is on the page. Up to 120 |
+| `order` | `newest` | `newest`, `oldest` (by the day the document was made) or `title` |
+| `listed_by_default` | `true` | Where the panel's tick "On the list page" starts for this host name |
+| `search_engines` | `true` | `false`: the page asks search engines not to index it |
+| `footer` | | One small line at the bottom. Up to 200 |
+
+Every text is plain text on one line. There is no HTML and no Markdown in this file, and
+every text is escaped on the page.
+
+The default colours:
+
+| | Light | Dark |
+|---|---|---|
+| `background` | `#F4F5F7` | `#0F1115` |
+| `card` | `#FFFFFF` | `#181B22` |
+| `text` | `#15171C` | `#F3F4F6` |
+| `muted` | `#5A6170` | `#A7ADB8` |
+| `border` | `#E2E5EA` | `#2B303B` |
+| `accent` | `#C2185B` | the light accent on the large button, and a lighter mix of it for links |
+
+The text on the large button is white or near-black, whichever reads better on your accent.
+`pdftunnel check-config` warns when a pair of your colours has too little contrast to read
+well; it never refuses.
+
+## What is on the page
+
+From top to bottom: the logo, the title and the intro, the links as buttons, the cards, and a
+footer with the links again as small text.
+
+A document has a card when it belongs to this host name, is switched on, is not broken, has
+`listed: true`, and its file is there. A folder document also needs `listing: true`. The
+whole card is the link to the document; it shows the title, the `description` when there is
+one, and a link to the `video` when there is one. A card shows no file size, no date and no
+count.
+
+A document made by hand without `created` counts as the oldest.
+
+## The tick in the panel
+
+"On the list page" in the panel is the document's `listed` value.
+
+- **Ticked:** the document has a card on its host name's list page, and it is open to search
+  engines.
+- **Not ticked:** it is on no page, and its answers carry `X-Robots-Tag: noindex`.
+
+`listed_by_default` only says where the tick starts when a new document is made for that host
+name; for a host name without a list page it starts unticked. A ticked document is on the page
+at the next visit: the page is sent with `no-cache`.
+
+**A secret address stops being secret once the document is on the page.** The card is a link
+to it, for every visitor and every search engine.
+
+## Search engines
+
+The page and its listed documents are open to search engines, unless `search_engines` is
+`false` (the page then asks not to be indexed) or a document's tick is off (that document
+then asks the same). Both are requests that well-behaved search engines follow. They are not
+a lock.
+
+## The pictures
+
+`logo`, `image` and a link's `icon` name files that you put into `config/site/`, next to
+`pages.yaml`:
+
+- a plain file name: letters, digits, `.`, `_` and `-`, up to 100 characters, starting
+  with a letter or a digit;
+- ending in `.svg`, `.png`, `.jpg`, `.jpeg` or `.webp`.
+
+They are served at `/_pdftunnel/site/<name>`. Nothing else in that folder is served, and
+`pages.yaml` itself never is. A picture that is named but is not there is left out (no logo,
+a button without its icon) and reported in the log and by `check-config`; the page still
+works. A picture that arrives later is on the page at the next visit.
+
+### Icons of social networks
+
+**pdftunnel ships no pictures, and in particular no logos of social networks.** An icon is a
+file that you put into `site/` yourself. Each network publishes its own logo files on its own
+brand pages, with its own rules for them: some forbid recolouring, some ask for permission.
+Get the files there; the rules that come with them are yours to follow. The page shows an
+icon exactly as the file is, with no recolouring, for that reason.
+
+## A broken edit
+
+This file never stops the documents.
+
+- A mistake in one block breaks only that host name's page. At startup that name has no page;
+  while running it keeps its last good one.
+- Each problem is logged once, with its place: `site/pages.yaml: docs.example.com:
+  links[0].url: must start with https://`. Search the log for `pages.yaml`.
+- After every change one line says how many pages work: `List pages: 1 working, 0 broken`.
+- A change is in use 2 to 4 seconds after it was saved ([[Configuration]]).
+
+## Your own stylesheet
+
+`config/custom.css`, when it exists, is loaded after the page's own stylesheet
+(`/_pdftunnel/page.css`) and after the colours of `pages.yaml`. The same file is also loaded
+on the folder listings, which have different markup. A `custom.css` written for the 1.x pages
+has rules for `main` and `h1` that now hit a list page as well: check it before you keep it.
