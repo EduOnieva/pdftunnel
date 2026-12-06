@@ -2,8 +2,8 @@ name: Release
 
 # Image tags follow the branches: `develop` tracks the develop branch, `latest` tracks main,
 # and a `vX.Y` tag publishes X.Y and X and refreshes the Docker Hub overview.
-# The weekly run rebuilds main from scratch and republishes `latest`, X.Y and X, so base image
-# and Alpine package fixes reach the released image without a code change.
+# The weekly run rebuilds main and republishes `latest`, X.Y and X, so base image and Alpine
+# package fixes reach the released image without a code change.
 on:
   push:
     branches: [main, develop]
@@ -85,11 +85,10 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           provenance: mode=max
           sbom: true
-          # A rebuild for base-image fixes must not reuse last week's apk layer
+          # Never the layer cache: a published image must not carry an old `apk upgrade` layer.
+          # A push used to reuse it, and shipped packages that Alpine had already fixed
           pull: true
-          no-cache: ${{ github.event_name != 'push' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          no-cache: true
 
       # The VEX statement in .vex/ names the published image: every tag just pushed and the
       # digest, so Docker Scout matches it whichever reference it analyses. Attaching it is

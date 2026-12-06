@@ -90,9 +90,10 @@ Release workflow publishes images on pushes to `main` and `develop` and on tags:
 | push to `develop` | `develop` |
 | push to `main` | `latest` |
 | tag `vX.Y` | `X.Y` and `X` |
-| every Monday, and on demand | `latest`, `X.Y` and `X` rebuilt from `main` without the layer cache |
+| every Monday, and on demand | `latest`, `X.Y` and `X` rebuilt from `main` |
 
-Images go to Docker Hub and GHCR for amd64 and arm64, with provenance and an SBOM. The
+Every published image is built without the layer cache, so it has the Alpine packages of
+that day. Images go to Docker Hub and GHCR for amd64 and arm64, with provenance and an SBOM. The
 runtime image is Alpine, upgraded at build time, with tini and tzdata, the locked virtualenv,
 and cloudflared copied from `cloudflare/cloudflared:latest`, so every build carries the newest
 cloudflared; the Dockerfile pins everything else. pip and the other interpreter tooling are

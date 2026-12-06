@@ -110,6 +110,9 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   other one; in 1.x a request target that was not a path got FastAPI's JSON answer.
 
 ### Fixed
+- Every published image is built without the layer cache. An image published by a push could
+  reuse an old `apk upgrade` layer and carry Alpine packages that already had a fix; only the
+  Monday rebuild and a run by hand were free of it.
 - An address answers under one spelling. In 1.x an encoded tab, carriage return or line break
   in the path was dropped before the address was matched, so `/a%09.pdf` also answered with
   `/a.pdf`; and a file with `?` or `#` in its name, in a folder route, was never found.
