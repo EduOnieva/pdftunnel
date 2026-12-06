@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+Work towards 2.0, a breaking release. So far only the version number has changed: it is now
+2.0 (`pdftunnel --version`, `/api/status`). The image still behaves as 1.1.
+
 ## 1.1 - 2026-11-03
 
 ### Changed
