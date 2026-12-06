@@ -10,10 +10,10 @@ import yaml
 from pdftunnel.cli import EXIT_CONFIG_ERROR, EXIT_FAILED, main
 from pdftunnel.config.loader import load_config
 from pdftunnel.config.pages import SitePages
-from pdftunnel.migrate import HalfDoneError, MigrateError, carry_out, make_plan, readable_part
+from pdftunnel.migrate import HalfDoneError, MigrateError, carry_out, make_plan
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import FileMatch, ListingMatch, RouteTable, site_picture
-from pdftunnel.store import DocumentStore
+from pdftunnel.store import DocumentStore, readable_part
 from tests.conftest import PDF
 
 pytestmark = pytest.mark.usefixtures("clean_env", "restore_logging")

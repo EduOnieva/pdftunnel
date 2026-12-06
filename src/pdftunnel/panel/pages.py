@@ -1,8 +1,11 @@
-"""The panel's pages. Server-rendered, made for a phone first, and every one of them works
-without the small script. In this phase they only show: the documents, one document, the log."""
+"""The panel's pages that show: the sign-in, the documents, one document, the trash, the log.
+Server-rendered, made for a phone first, and every one of them works without the small script.
+What changes something is in `changes.py`."""
 
-from dataclasses import dataclass
-from datetime import UTC, datetime
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -10,11 +13,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from pdftunnel.config.pages import Page
 from pdftunnel.config.schema import Config, Language
 from pdftunnel.i18n import words
 from pdftunnel.panel.actions import ActionLog
 from pdftunnel.panel.address import document_folder
-from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY, Guard
+from pdftunnel.panel.files import Writer
+from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY
 from pdftunnel.panel.limiter import SignInLimit
 from pdftunnel.panel.password import PasswordChecker
 from pdftunnel.panel.session import Session, Sessions, language_cookie, session_cookie
@@ -46,6 +51,11 @@ class PanelSource(Protocol):
     @property
     def routes(self) -> RouteTable: ...
     def page_hosts(self) -> list[str]: ...
+    def page(self, host: str) -> Page | None: ...
+
+
+def _nothing() -> None:
+    return None
 
 
 @dataclass
@@ -58,6 +68,12 @@ class PanelDeps:
     actions: ActionLog
     rule: AddressRule
     version: str
+    writer: Writer
+    # Called after a change, so the pages show it at once and not at the next check
+    refresh: Callable[[], object] = _nothing
+    # Around the last step of every change: the checks that look at other documents, and the
+    # renames. Never around an upload: a slow one must not hold up a switch on another document
+    changes: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 def _language(request: Request, deps: PanelDeps) -> tuple[Language, bool]:
@@ -78,6 +94,7 @@ def render(
     language, asked = _language(request, deps)
     texts = words(language)
     session: Session | None = request.scope.get(SESSION_KEY)
+    context.setdefault("done", _done(request, deps, texts))
     html = _env.get_template(template).render(
         language=language.value,
         other_language=(Language.EN if language is Language.ES else Language.ES).value,
@@ -90,6 +107,84 @@ def render(
     if asked:
         response.headers.append("set-cookie", language_cookie(language.value))
     return response
+
+
+def _done(request: Request, deps: PanelDeps, texts: dict[str, str]) -> str:
+    """What a change left to say on the page it leads to: `?m=saved`. Only the name of a text
+    travels in the address, never the text."""
+    text = texts.get(f"panel.done.{request.query_params.get('m', '')}", "")
+    minutes = -(-deps.source.config.cache.max_age // 60)
+    return text.format(minutes=minutes) if text else ""
+
+
+def words_of(request: Request, deps: PanelDeps) -> dict[str, str]:
+    return words(_language(request, deps)[0])
+
+
+def host_choices(deps: PanelDeps) -> list[dict[str, Any]]:
+    """The public names to choose from, each with where the tick "On the list page" starts:
+    as that host name's list page says, and unticked for a host name without one."""
+    choices = []
+    for host in deps.source.config.hosts:
+        page = deps.source.page(host)
+        choices.append({"name": host, "listed": page.listed_by_default if page else False})
+    return choices
+
+
+def upload_limit(deps: PanelDeps, texts: dict[str, str]) -> dict[str, Any]:
+    megabytes = deps.source.config.panel.upload_max_mb
+    return {
+        "megabytes": megabytes,
+        "limit": texts["panel.field.pdf.limit"].format(megabytes=megabytes),
+    }
+
+
+def document_page(
+    request: Request,
+    deps: PanelDeps,
+    entry: Entry,
+    *,
+    status: int = 200,
+    values: dict[str, Any] | None = None,
+    errors: dict[str, str] | None = None,
+    problem: str = "",
+) -> HTMLResponse:
+    """One document: its link, its settings as a form, its file, its switches. A folder
+    document is made by hand and has no form; a broken one can only go to the trash."""
+    texts = words_of(request, deps)
+    document = entry.document
+    editable = document is not None and not document.is_dir and document.file is not None
+    if values is None and document is not None:
+        values = {
+            "title": document.title or "",
+            "host": document.host,
+            "address": document.path,
+            "filename": document.filename or "",
+            "disposition": document.disposition.value,
+            "description": document.description or "",
+            "video": document.video or "",
+            "listed": document.listed,
+        }
+    return render(
+        request,
+        deps,
+        "document.html",
+        document.label if document is not None else entry.id,
+        status,
+        id=entry.id,
+        link=public_link(entry) if not entry.broken else "",
+        facts=_facts(entry, deps, texts),
+        opens=_counts(deps.paths).get(entry.id, 0),
+        meaning=texts["panel.opens.meaning"].format(seconds=deps.source.config.cache.max_age),
+        editable=editable,
+        switchable=document is not None,
+        enabled=document is not None and document.enabled,
+        values=values or {},
+        errors=errors or {},
+        problem=problem,
+        hosts=host_choices(deps),
+        **upload_limit(deps, texts),
+    )
 
 
 def not_found() -> Response:
@@ -240,18 +335,7 @@ def _log_entries(deps: PanelDeps) -> list[dict[str, str]]:
     return entries
 
 
-def create_panel_app(deps: PanelDeps) -> FastAPI:
-    app = FastAPI(
-        title="pdftunnel panel",
-        version=deps.version,
-        docs_url=None,
-        redoc_url=None,
-        openapi_url=None,
-        # Starlette's slash redirect is an absolute address built from the request as the
-        # panel sees it: http:// behind an HTTPS proxy
-        redirect_slashes=False,
-    )
-
+def register_pages(app: FastAPI, deps: PanelDeps) -> None:
     def login_page(request: Request, status: int = 200, **context: Any) -> HTMLResponse:
         return render(request, deps, "login.html", "panel.login.title", status, **context)
 
@@ -320,19 +404,30 @@ def create_panel_app(deps: PanelDeps) -> FastAPI:
         entry = deps.source.documents.get(raw_id)
         if entry is None:
             return not_found()
-        language, _ = _language(request, deps)
-        texts = words(language)
-        seconds = deps.source.config.cache.max_age
-        return render(
-            request,
-            deps,
-            "document.html",
-            entry.document.label if entry.document is not None else entry.id,
-            link=public_link(entry) if not entry.broken else "",
-            facts=_facts(entry, deps, texts),
-            opens=_counts(deps.paths).get(entry.id, 0),
-            meaning=texts["panel.opens.meaning"].format(seconds=seconds),
-        )
+        return document_page(request, deps, entry)
+
+    @app.api_route("/trash", methods=["GET", "HEAD"], include_in_schema=False)
+    async def trash(request: Request) -> Response:
+        texts = words_of(request, deps)
+        days = deps.source.config.panel.trash_days
+        ids = {entry.id for entry in deps.source.documents.entries}
+        entries = []
+        for item in await asyncio.to_thread(deps.writer.entries):
+            # A file comes back into its document; without it, it can only be removed
+            orphan = item.kind == "file" and item.doc_id not in ids
+            entries.append(
+                {
+                    "name": item.name,
+                    "kind": item.kind,
+                    "id": item.doc_id,
+                    "label": item.label,
+                    "deleted": item.time.strftime("%Y-%m-%d %H:%M UTC"),
+                    "removed_on": (item.time + timedelta(days=days)).strftime("%Y-%m-%d"),
+                    "restorable": item.kind in ("document", "file") and not orphan,
+                    "note": texts["panel.error.no_document"] if orphan else "",
+                }
+            )
+        return render(request, deps, "trash.html", "panel.nav.trash", entries=entries)
 
     @app.api_route("/log", methods=["GET", "HEAD"], include_in_schema=False)
     async def action_log(request: Request) -> Response:
@@ -345,19 +440,3 @@ def create_panel_app(deps: PanelDeps) -> FastAPI:
     @app.api_route("/_pdftunnel/panel.js", methods=["GET", "HEAD"], include_in_schema=False)
     async def script() -> Response:
         return FileResponse(STATIC / "panel.js", media_type="text/javascript")
-
-    @app.exception_handler(404)
-    async def no_route(_request: Request, _exc: Exception) -> Response:
-        return not_found()
-
-    @app.exception_handler(405)
-    async def wrong_method(_request: Request, _exc: Exception) -> Response:
-        return PlainTextResponse("Method not allowed\n", status_code=405)
-
-    app.add_middleware(
-        Guard,
-        panel_host=lambda: deps.source.config.panel.host,
-        sessions=deps.sessions,
-        rule=deps.rule,
-    )
-    return app

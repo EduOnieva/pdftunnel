@@ -42,3 +42,15 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
 .foot{max-width:760px;margin:0 auto;padding:8px 16px 32px;font-size:14px}
 .foot a{display:inline-flex;align-items:center;min-height:44px}
+.done{padding:10px 14px;border:1px solid var(--good);border-radius:10px;color:var(--good)}
+.error{margin:4px 0 10px}
+.card h2{margin:0 0 10px}
+.card label{margin-top:12px}
+.card label:first-of-type{margin-top:0}
+select,input[type=file]{display:block;width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font:inherit}
+fieldset{margin:12px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px}
+legend{padding:0 6px;font-weight:600}
+.choice{display:flex;align-items:center;min-height:44px;font-weight:400}
+.choice input{width:22px;height:22px;margin:0 10px 0 0}
+.actions form{display:inline-block;margin:0 8px 8px 0}
+button.danger{border-color:var(--bad);color:var(--bad)}

@@ -118,7 +118,7 @@ class Guard:
         panel_host: Callable[[], str | None],
         sessions: Sessions,
         rule: AddressRule,
-        uploads: frozenset[str] = frozenset(),
+        uploads: Callable[[str], bool] = lambda _path: False,
     ) -> None:
         self.app = app
         self._panel_host = panel_host
@@ -199,7 +199,7 @@ class Guard:
         origin = header(scope, b"origin")
         if origin is not None and urlsplit(origin).netloc.lower() != panel_host:
             raise RefusedError(403, "Forbidden")
-        if path in self._uploads:
+        if self._uploads(path):
             return receive  # its handler meets the csrf field in the stream, before the file
         return await self._small_form(scope, receive, session, path)
 

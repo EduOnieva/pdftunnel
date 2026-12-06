@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% import "_settings.html" as settings with context %}
 {% block content %}
 <p><a href="/">← {{ words["panel.document.back"] }}</a></p>
 {% if link %}
@@ -8,6 +9,25 @@
   <button type="button" class="primary" data-copy="link" data-copied="{{ words["panel.document.copied"] }}" hidden>{{ words["panel.document.copy"] }}</button>
 </section>
 {% endif %}
+{% if editable %}
+<form method="post" action="/d/{{ id }}" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ settings.fields(values, errors, hosts, true) }}
+  <button type="submit" class="primary">{{ words["panel.save"] }}</button>
+</form>
+<form method="post" action="/d/{{ id }}/file" enctype="multipart/form-data" class="card">
+  <h2>{{ words["panel.replace.title"] }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="new-name">{{ words["panel.field.filename"] }}</label>
+  <input id="new-name" name="filename" type="text" value="">
+  <p class="small">{{ words["panel.field.filename.hint"] }}</p>
+  <label for="file">{{ words["panel.field.pdf"] }}</label>
+  <input id="file" name="file" type="file" accept="application/pdf,.pdf" required>
+  <p class="small" id="file-note" data-limit="{{ megabytes }}">{{ limit }}</p>
+  {{ settings.problem("file") }}
+  <button type="submit">{{ words["panel.replace.submit"] }}</button>
+</form>
+{% endif %}
 <section class="card">
   <dl>
     {% for name, value in facts %}
@@ -15,6 +35,25 @@
     <dd>{{ value }}</dd>
     {% endfor %}
   </dl>
+</section>
+<section class="card actions">
+  <h2>{{ words["panel.actions.title"] }}</h2>
+  {% if editable %}
+  <form method="post" action="/d/{{ id }}/secret">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">{{ words["panel.secret.submit"] }}</button>
+  </form>
+  {% endif %}
+  {% if switchable %}
+  <form method="post" action="/d/{{ id }}/{{ "disable" if enabled else "enable" }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">{{ words["panel.disable.submit" if enabled else "panel.enable.submit"] }}</button>
+  </form>
+  {% endif %}
+  <form method="post" action="/d/{{ id }}/delete">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="danger">{{ words["panel.delete.submit"] }}</button>
+  </form>
 </section>
 <section class="card">
   <p class="count">{{ words["panel.opens"] }}: <strong>{{ opens }}</strong></p>

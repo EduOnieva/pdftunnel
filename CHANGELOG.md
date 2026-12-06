@@ -60,10 +60,16 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   own first address (`172.30.0.0/24`): `172.30.0.7/24` is refused, since it would trust the
   whole network.
 - `site.language` (`en` or `es`) for the folder listings, and the `panel:` settings.
-- The panel, read-only so far: `pdftunnel admin` is a second process from the same image, with
-  one password. It answers only under `panel.host`, shows the documents by host name with
-  their links and opens, one document's settings, and a log of what was done; in Spanish or
-  English. Every request is checked (host name, method, session, forged requests) and every
+- The panel: `pdftunnel admin` is a second process from the same image, with one password. A
+  person uploads a PDF from a phone, chooses its settings (title, public name, a typed or a
+  secret address, the name the reader sees, description, video, on the list page or not) and
+  gets the link; no YAML and nothing to do at Cloudflare. A document can be changed, given a
+  new secret address, switched off, and its file replaced without a moment of "not found".
+  What is deleted or replaced goes to a trash inside `routes/` for `panel.trash_days` and can
+  be brought back. An upload is read as it arrives, never into memory: a file that is not a
+  PDF, or is too big, is refused at the byte that shows it. The panel answers only under
+  `panel.host`, shows the documents by host name with their links and opens, and keeps a log
+  of what was done; in Spanish or English. Every request is checked (host name, method, session, forged requests) and every
   answer carries its own strict headers. It refuses to start without `panel.host`, without a
   password hash, or when `routes/` or `panel/` cannot be written. No tunnel entry may lead to
   its container; HTTPS is the job of whatever stands in front of it.

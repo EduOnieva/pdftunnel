@@ -69,6 +69,72 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.log.action": "What",
         "panel.log.address": "From",
         "panel.log.detail": "Detail",
+        "panel.nav.new": "New document",
+        "panel.nav.trash": "Trash",
+        "panel.new.title": "New document",
+        "panel.new.submit": "Upload",
+        "panel.field.title": "Title",
+        "panel.field.pdf": "The PDF",
+        "panel.field.pdf.limit": "Up to {megabytes} MB.",
+        "panel.field.address.secret": "Make a secret address",
+        "panel.field.address.typed": "I type the address",
+        "panel.field.filename.hint": "Empty: the file's own name.",
+        "panel.field.listed.hint": (
+            "Ticked: on the list page, and open to search engines. A secret address stops "
+            "being secret there."
+        ),
+        "panel.save": "Save",
+        "panel.replace.title": "Replace the file",
+        "panel.replace.submit": "Replace",
+        "panel.actions.title": "More",
+        "panel.secret.submit": "New secret address",
+        "panel.enable.submit": "Switch on",
+        "panel.disable.submit": "Switch off",
+        "panel.delete.submit": "Move to the trash",
+        "panel.trash.none": "The trash is empty.",
+        "panel.trash.kind.document": "Document",
+        "panel.trash.kind.file": "Replaced file",
+        "panel.trash.kind.unknown": "Not an entry the panel made",
+        "panel.trash.deleted": "Deleted",
+        "panel.trash.removed_on": "Removed for good on",
+        "panel.trash.restore": "Bring back",
+        "panel.trash.purge": "Remove now",
+        "panel.done.created": "The document is published. This is its link.",
+        "panel.done.saved": "Saved.",
+        "panel.done.replaced": (
+            "The file was replaced. Cloudflare may still show the old file for up to "
+            "{minutes} minutes."
+        ),
+        "panel.done.secret": "The document has a new address. The old one no longer works.",
+        "panel.done.enabled": "Switched on.",
+        "panel.done.disabled": 'Switched off: its address answers "not found".',
+        "panel.done.deleted": "Moved to the trash.",
+        "panel.done.restored": "Brought back.",
+        "panel.done.restored_off": (
+            "Brought back switched off: another document has its address now."
+        ),
+        "panel.done.purged": "Removed for good.",
+        "panel.error.check": "Look at the fields marked below. The file was not uploaded.",
+        "panel.error.form": "The form could not be read. Try again.",
+        "panel.error.forged": "This page is too old. Open it again and try once more.",
+        "panel.error.file": "Choose a PDF file.",
+        "panel.error.not_pdf": "This is not a PDF.",
+        "panel.error.too_big": "The file is larger than {megabytes} MB.",
+        "panel.error.title": "A title of 1 to 120 characters, on one line.",
+        "panel.error.host": "Choose one of the public names.",
+        "panel.error.address": (
+            "An address starts with / and has no ?, # or empty parts; /healthz, /api and "
+            "/_pdftunnel are taken by pdftunnel."
+        ),
+        "panel.error.address_taken": (
+            "Another document that is switched on has this address: {other}."
+        ),
+        "panel.error.filename": "A plain file name, without slashes or quotes.",
+        "panel.error.disposition": "Choose how it opens.",
+        "panel.error.description": "One line of up to 200 characters.",
+        "panel.error.video": "An address that starts with https://, up to 500 characters.",
+        "panel.error.id_taken": "A document with this id is already there.",
+        "panel.error.no_document": "Its document is not there: bring the document back first.",
     },
     Language.ES: {
         "listing.empty": "Esta carpeta está vacía.",
@@ -134,6 +200,70 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.log.action": "Qué",
         "panel.log.address": "Desde",
         "panel.log.detail": "Detalle",
+        "panel.nav.new": "Nuevo documento",
+        "panel.nav.trash": "Papelera",
+        "panel.new.title": "Nuevo documento",
+        "panel.new.submit": "Subir",
+        "panel.field.title": "Título",
+        "panel.field.pdf": "El PDF",
+        "panel.field.pdf.limit": "Hasta {megabytes} MB.",
+        "panel.field.address.secret": "Crear una dirección secreta",
+        "panel.field.address.typed": "Escribo yo la dirección",
+        "panel.field.filename.hint": "Vacío: el nombre del propio archivo.",
+        "panel.field.listed.hint": (
+            "Marcado: aparece en la página de lista y los buscadores pueden encontrarlo. Una "
+            "dirección secreta deja de serlo ahí."
+        ),
+        "panel.save": "Guardar",
+        "panel.replace.title": "Sustituir el archivo",
+        "panel.replace.submit": "Sustituir",
+        "panel.actions.title": "Más",
+        "panel.secret.submit": "Nueva dirección secreta",
+        "panel.enable.submit": "Activar",
+        "panel.disable.submit": "Desactivar",
+        "panel.delete.submit": "Mover a la papelera",
+        "panel.trash.none": "La papelera está vacía.",
+        "panel.trash.kind.document": "Documento",
+        "panel.trash.kind.file": "Archivo sustituido",
+        "panel.trash.kind.unknown": "No es una entrada creada por el panel",
+        "panel.trash.deleted": "Borrado",
+        "panel.trash.removed_on": "Se elimina del todo el",
+        "panel.trash.restore": "Recuperar",
+        "panel.trash.purge": "Eliminar ahora",
+        "panel.done.created": "El documento está publicado. Este es su enlace.",
+        "panel.done.saved": "Guardado.",
+        "panel.done.replaced": (
+            "El archivo se ha sustituido. Cloudflare puede seguir mostrando el anterior hasta "
+            "{minutes} minutos."
+        ),
+        "panel.done.secret": "El documento tiene una dirección nueva. La anterior ya no funciona.",
+        "panel.done.enabled": "Activado.",
+        "panel.done.disabled": "Desactivado: su dirección responde «no encontrado».",
+        "panel.done.deleted": "Movido a la papelera.",
+        "panel.done.restored": "Recuperado.",
+        "panel.done.restored_off": (
+            "Recuperado, pero desactivado: otro documento tiene ahora su dirección."
+        ),
+        "panel.done.purged": "Eliminado del todo.",
+        "panel.error.check": "Revisa los campos marcados. El archivo no se ha subido.",
+        "panel.error.form": "No se ha podido leer el formulario. Inténtalo de nuevo.",
+        "panel.error.forged": "Esta página es demasiado antigua. Ábrela otra vez e inténtalo.",
+        "panel.error.file": "Elige un archivo PDF.",
+        "panel.error.not_pdf": "Esto no es un PDF.",
+        "panel.error.too_big": "El archivo pesa más de {megabytes} MB.",
+        "panel.error.title": "Un título de 1 a 120 caracteres, en una línea.",
+        "panel.error.host": "Elige uno de los nombres públicos.",
+        "panel.error.address": (
+            "Una dirección empieza por / y no lleva ?, # ni partes vacías; /healthz, /api y "
+            "/_pdftunnel son de pdftunnel."
+        ),
+        "panel.error.address_taken": "Otro documento activado tiene esta dirección: {other}.",
+        "panel.error.filename": "Un nombre de archivo sencillo, sin barras ni comillas.",
+        "panel.error.disposition": "Elige cómo se abre.",
+        "panel.error.description": "Una línea de hasta 200 caracteres.",
+        "panel.error.video": "Una dirección que empiece por https://, hasta 500 caracteres.",
+        "panel.error.id_taken": "Ya hay un documento con este identificador.",
+        "panel.error.no_document": "Su documento no está: recupera primero el documento.",
     },
 }
 

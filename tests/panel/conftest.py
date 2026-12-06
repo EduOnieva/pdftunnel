@@ -6,6 +6,7 @@ import pytest
 from pdftunnel.config.schema import Config
 from pdftunnel.panel import PanelDeps, create_panel_app
 from pdftunnel.panel.actions import ActionLog
+from pdftunnel.panel.files import Writer
 from pdftunnel.panel.limiter import SignInLimit
 from pdftunnel.panel.password import PasswordChecker, hash_password, parse_hash_line
 from pdftunnel.panel.session import COOKIE, Sessions
@@ -38,9 +39,11 @@ def clock() -> Clock:
 @pytest.fixture
 def deps(paths, clock) -> PanelDeps:
     paths.panel_dir.mkdir()
+    paths.incoming_dir.mkdir()
     config = Config(hosts=[HOST, OTHER], panel={"host": PANEL})
+    source = FakeSource(paths, config)
     return PanelDeps(
-        source=FakeSource(paths, config),
+        source=source,
         paths=paths,
         sessions=Sessions(KEY, LINE, clock),
         checker=PasswordChecker(parse_hash_line(LINE)),
@@ -48,6 +51,8 @@ def deps(paths, clock) -> PanelDeps:
         actions=ActionLog(paths.actions_file),
         rule=AddressRule(),
         version="test",
+        writer=Writer(paths),
+        refresh=source.reconfigure,
     )
 
 

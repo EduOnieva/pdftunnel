@@ -1,0 +1,874 @@
+"""Uploads, settings, switches and the trash, through the panel's own pages."""
+
+import json
+import os
+import re
+import stat
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+
+from pdftunnel.config.schema import Config, Document
+from pdftunnel.panel.changes import housekeeping
+from pdftunnel.serve.routes import FileMatch, RouteTable
+from pdftunnel.store import DocumentStore, read_document
+from tests.conftest import HOST, OTHER, PDF
+from tests.panel.conftest import PANEL, csrf_of
+
+BOUNDARY = "----panelboundary"
+
+
+def served(paths) -> RouteTable:
+    """What the public process would serve from the same folder."""
+    config = Config(hosts=[HOST, OTHER])
+    store = DocumentStore(paths.routes_dir)
+    store.scan()
+    return RouteTable(paths.routes_dir, config.hosts, store.resolve(config).entries)
+
+
+def document_of(paths, doc_id: str) -> Document:
+    parsed = read_document(paths.routes_dir / doc_id)
+    assert isinstance(parsed, Document), parsed
+    return parsed
+
+
+def new_ids(paths, before: set[str]) -> list[str]:
+    return sorted(
+        {p.name for p in paths.routes_dir.iterdir() if not p.name.startswith(".")} - before
+    )
+
+
+def ids(paths) -> set[str]:
+    return {p.name for p in paths.routes_dir.iterdir() if not p.name.startswith(".")}
+
+
+def actions(paths) -> list[tuple[str, str | None]]:
+    if not paths.actions_file.exists():
+        return []
+    lines = [json.loads(line) for line in paths.actions_file.read_text().splitlines()]
+    return [(line["action"], line.get("id")) for line in lines]
+
+
+async def upload(
+    signed: httpx.AsyncClient,
+    deps,
+    content: bytes = PDF,
+    name: str = "Price list.pdf",
+    path: str = "/new",
+    **fields: str,
+) -> httpx.Response:
+    data = {"csrf": csrf_of(deps, signed), "title": "Price list", "host": HOST, "enabled": "1"}
+    data.update(fields)
+    if path != "/new":
+        data = {"csrf": data["csrf"], **fields}
+    return await signed.post(path, data=data, files={"file": (name, content, "application/pdf")})
+
+
+def raw_body(parts: list[tuple[str, str | None, bytes]]) -> bytes:
+    """A multipart body written by hand: (name, file name or None, content) in this order."""
+    body = b""
+    for name, filename, content in parts:
+        body += f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="{name}"'.encode()
+        if filename is not None:
+            body += f'; filename="{filename}"\r\nContent-Type: application/pdf'.encode()
+        body += b"\r\n\r\n" + content + b"\r\n"
+    return body + f"--{BOUNDARY}--\r\n".encode()
+
+
+RAW = {"Content-Type": f"multipart/form-data; boundary={BOUNDARY}"}
+# The start of a file part, written by hand: what follows it is the file's own bytes
+FILE_HEAD = (
+    f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="b.pdf"\r\n\r\n'
+).encode()
+
+
+class TestUpload:
+    async def test_a_good_upload_is_served_from_the_same_folder(self, signed, deps, paths):
+        before = ids(paths)
+        response = await upload(signed, deps)
+        assert response.status_code == 303
+        (doc_id,) = new_ids(paths, before)
+        assert response.headers["location"] == f"/d/{doc_id}?m=created"
+        assert doc_id.startswith("price-list-")
+        document = document_of(paths, doc_id)
+        # The defaults: a secret address, the file's own name, not listed, switched on
+        assert re.fullmatch(r"/[a-z0-9]{22}", document.path)
+        assert document.file == "Price list.pdf" and document.filename == "Price list.pdf"
+        assert document.title == "Price list" and document.enabled and not document.listed
+        assert document.disposition.value == "inline" and not document.access
+        assert document.created is not None and document.created == document.updated
+        match = served(paths).match(HOST, document.path)
+        assert isinstance(match, FileMatch) and match.path.read_bytes() == PDF
+        assert list(paths.incoming_dir.iterdir()) == []
+        assert actions(paths) == [("create", doc_id)]
+        page = await signed.get(response.headers["location"] + "&lang=en")
+        assert "The document is published. This is its link." in page.text
+        assert f'value="https://{HOST}{document.path}"' in page.text
+
+    async def test_every_setting_of_the_form(self, signed, deps, paths):
+        before = ids(paths)
+        response = await upload(
+            signed,
+            deps,
+            host=OTHER,
+            address_mode="typed",
+            address="price list/año",  # no slash at the start: a person types it so
+            filename="Lista 2027.pdf",
+            disposition="attachment",
+            description="Valid until June.",
+            video="https://video.example/watch/abc",
+            listed="1",
+        )
+        assert response.status_code == 303
+        document = document_of(paths, new_ids(paths, before)[0])
+        assert (document.host, document.path) == (OTHER, "/price list/año")
+        assert document.filename == "Lista 2027.pdf" and document.disposition.value == "attachment"
+        assert document.description == "Valid until June." and document.listed
+        assert document.video == "https://video.example/watch/abc"
+
+    async def test_switched_off_when_the_tick_is_not_there(self, signed, deps, paths):
+        before = ids(paths)
+        data = {"csrf": csrf_of(deps, signed), "title": "Off", "host": HOST}
+        await signed.post("/new", data=data, files={"file": ("a.pdf", PDF, "application/pdf")})
+        assert not document_of(paths, new_ids(paths, before)[0]).enabled
+
+    async def test_the_modes_of_what_was_written(self, signed, deps, paths):
+        before = ids(paths)
+        await upload(signed, deps)
+        folder = paths.routes_dir / new_ids(paths, before)[0]
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o755
+        for file in folder.iterdir():
+            assert stat.S_IMODE(file.stat().st_mode) == 0o644, file.name
+
+    async def test_the_route_yaml_is_written_in_order(self, signed, deps, paths):
+        before = ids(paths)
+        await upload(signed, deps, address_mode="typed", address="/ordered")
+        text = (paths.routes_dir / new_ids(paths, before)[0] / "route.yaml").read_text()
+        keys = [line.split(":")[0] for line in text.splitlines()]
+        assert keys == [
+            "host",
+            "path",
+            "file",
+            "filename",
+            "disposition",
+            "title",
+            "listed",
+            "enabled",
+            "access",
+            "created",
+            "updated",
+        ]
+        assert re.search(r"created: '\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ'", text)
+
+    @pytest.mark.parametrize(
+        ("name", "stored"),
+        [
+            ("../../x.pdf", "x.pdf"),
+            ("a\x00b.pdf", "a-b.pdf"),
+            ("x" * 300 + ".pdf", "x" * 96 + ".pdf"),
+            ("...", "document.pdf"),
+            (".htaccess", "htaccess.pdf"),
+            ("route.yaml", "route.yaml.pdf"),
+        ],
+    )
+    async def test_a_hostile_file_name(self, signed, deps, paths, name, stored):
+        before = ids(paths)
+        body = raw_body(
+            [
+                ("csrf", None, csrf_of(deps, signed).encode()),
+                ("title", None, b"Hostile"),
+                ("host", None, HOST.encode()),
+                ("file", name, PDF),
+            ]
+        )
+        response = await signed.post("/new", content=body, headers=RAW)
+        assert response.status_code == 303
+        (doc_id,) = new_ids(paths, before)
+        folder = paths.routes_dir / doc_id
+        assert sorted(p.name for p in folder.iterdir()) == sorted([stored, "route.yaml"])
+        assert document_of(paths, doc_id).file == stored
+        # Nothing was written anywhere else
+        assert (
+            not (paths.config_dir / "x.pdf").exists() and not (paths.routes_dir / "x.pdf").exists()
+        )
+
+
+class TestRefusedUploads:
+    async def test_not_a_pdf(self, signed, deps, paths):
+        before = ids(paths)
+        response = await upload(signed, deps, content=b"PK\x03\x04 a zip file", lang="en")
+        assert response.status_code == 400 and "Esto no es un PDF." in response.text
+        assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
+        assert 'value="Price list"' in response.text  # what was typed is still there
+
+    async def test_too_big_by_what_the_request_says(self, signed, deps, paths):
+        """Answered at once: not a byte of the body is read."""
+        deps.source.reconfigure(Config(hosts=[HOST], panel={"host": PANEL, "upload_max_mb": 1}))
+        read = 0
+
+        async def body() -> AsyncIterator[bytes]:
+            nonlocal read
+            for _ in range(10):
+                read += 1
+                yield b"x" * 1024
+
+        headers = {**RAW, "Content-Length": str(3 * 1024 * 1024)}
+        response = await signed.post("/new", content=body(), headers=headers)
+        assert response.status_code == 413 and read == 0
+        assert "El archivo pesa más de 1 MB." in response.text
+        assert list(paths.incoming_dir.iterdir()) == []
+
+    async def test_too_big_by_the_bytes_that_arrive(self, signed, deps, paths):
+        deps.source.reconfigure(Config(hosts=[HOST], panel={"host": PANEL, "upload_max_mb": 1}))
+        before = ids(paths)
+        pieces = 0
+        head = raw_body(
+            [
+                ("csrf", None, csrf_of(deps, signed).encode()),
+                ("title", None, b"Big"),
+                ("host", None, HOST.encode()),
+            ]
+        ).rsplit(f"--{BOUNDARY}--".encode(), 1)[0]
+        head += FILE_HEAD + b"%PDF-"
+
+        async def body() -> AsyncIterator[bytes]:
+            nonlocal pieces
+            yield head
+            for _ in range(4000):  # 4 MB would come, with no Content-Length
+                pieces += 1
+                yield b"x" * 1024
+
+        response = await signed.post("/new", content=body(), headers=RAW)
+        assert response.status_code == 413
+        assert pieces < 1100  # stopped at the limit, not at the end
+        assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
+
+    async def test_an_upload_that_was_cut_is_never_stored(self, signed, deps, paths):
+        before = ids(paths)
+        whole = raw_body(
+            [
+                ("csrf", None, csrf_of(deps, signed).encode()),
+                ("title", None, b"Cut"),
+                ("host", None, HOST.encode()),
+                ("file", "c.pdf", PDF + b"x" * 5000),
+            ]
+        )
+        response = await signed.post("/new", content=whole[:-2000], headers=RAW)
+        assert response.status_code == 400
+        assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
+
+    async def test_a_refused_field_does_not_read_the_file(self, signed, deps, paths):
+        """The text fields come first: a mistake in the address is answered at once."""
+        pieces = 0
+        head = raw_body(
+            [
+                ("csrf", None, csrf_of(deps, signed).encode()),
+                ("title", None, b"Wrong address"),
+                ("host", None, HOST.encode()),
+                ("address_mode", None, b"typed"),
+                ("address", None, b"/api/status"),
+            ]
+        ).rsplit(f"--{BOUNDARY}--".encode(), 1)[0]
+        head += FILE_HEAD
+
+        async def body() -> AsyncIterator[bytes]:
+            nonlocal pieces
+            yield head
+            for _ in range(500):
+                pieces += 1
+                yield b"%PDF-" + b"x" * 1024
+
+        response = await signed.post("/new", content=body(), headers=RAW)
+        assert response.status_code == 400 and pieces <= 1
+        assert "Revisa los campos marcados. El archivo no se ha subido." in response.text
+        assert 'id="address-error"' in response.text
+        assert list(paths.incoming_dir.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "address", ["/api/x", "/healthz", "/_pdftunnel/x", "/a//b", "/a/../b", "/a?b", "/a#b", ""]
+    )
+    async def test_a_typed_address_that_is_reserved_or_malformed(
+        self, signed, deps, paths, address
+    ):
+        before = ids(paths)
+        response = await upload(signed, deps, address_mode="typed", address=address)
+        assert response.status_code == 400 and 'id="address-error"' in response.text
+        assert ids(paths) == before
+
+    async def test_a_typed_address_that_a_switched_on_document_has(self, signed, deps, paths):
+        before = ids(paths)
+        response = await upload(signed, deps, address_mode="typed", address="/download")
+        assert response.status_code == 400 and "catalogue.pdf" in response.text  # says which
+        assert ids(paths) == before
+        # A document that is switched off takes no address away
+        ok = await upload(signed, deps, address_mode="typed", address="/off")
+        assert ok.status_code == 303
+        # And switched off itself, it may share the address
+        off = {"csrf": csrf_of(deps, signed), "title": "T", "host": HOST, "address_mode": "typed"}
+        shared = await signed.post(
+            "/new", data={**off, "address": "/download"}, files={"file": ("a.pdf", PDF)}
+        )
+        assert shared.status_code == 303
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("title", ""),
+            ("title", "x" * 121),
+            ("host", "evil.example"),
+            ("host", ""),
+            ("video", "http://video.example/x"),
+            ("video", "javascript:alert(1)"),
+            ("description", "x" * 201),
+            ("filename", 'a"b.pdf'),
+            ("filename", "a/b.pdf"),
+            ("disposition", "sideways"),
+        ],
+    )
+    async def test_a_setting_that_breaks_a_rule(self, signed, deps, paths, field, value):
+        before = ids(paths)
+        response = await upload(signed, deps, **{field: value})
+        assert response.status_code == 400
+        assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
+
+    async def test_a_forged_upload(self, signed, deps, paths):
+        before = ids(paths)
+        data = {"csrf": "wrong", "title": "T", "host": HOST}
+        wrong = await signed.post("/new", data=data, files={"file": ("a.pdf", PDF)})
+        assert wrong.status_code == 403
+        body = raw_body(
+            [("title", None, b"T"), ("host", None, HOST.encode()), ("file", "a.pdf", PDF)]
+        )
+        assert (await signed.post("/new", content=body, headers=RAW)).status_code == 403
+        fine = await upload(signed, deps)
+        assert fine.status_code == 303  # the same request with the token is fine
+        elsewhere = await signed.post(
+            "/new",
+            data={"csrf": csrf_of(deps, signed), "title": "T", "host": HOST},
+            files={"file": ("a.pdf", PDF)},
+            headers={"Origin": "https://evil.example"},
+        )
+        assert elsewhere.status_code == 403
+        assert len(new_ids(paths, before)) == 1
+
+    async def test_without_a_session_not_a_byte_is_read(self, client, paths):
+        read = 0
+
+        async def body() -> AsyncIterator[bytes]:
+            nonlocal read
+            read += 1
+            yield b"x"
+
+        response = await client.post("/new", content=body(), headers=RAW)
+        assert response.status_code == 303 and read == 0
+
+    async def test_a_body_that_is_not_a_form(self, signed):
+        response = await signed.post("/new", content=b"{}", headers={"Content-Type": "a/b"})
+        assert response.status_code == 400
+
+
+class TestTheNewForm:
+    async def test_the_text_fields_come_before_the_file(self, signed):
+        html = (await signed.get("/new")).text
+        names = re.findall(r'<(?:input|select)[^>]* name="([^"]+)"', html)
+        form = names[names.index("csrf", 1) :] if names.count("csrf") > 1 else names
+        assert form[-1] == "file" and form[0] == "csrf"
+        assert 'enctype="multipart/form-data"' in html
+
+    async def test_the_tick_starts_as_the_list_page_says(self, signed, deps, paths):
+        html = (await signed.get("/new")).text
+        assert 'name="listed" value="1">' in html  # no list page: not ticked
+        paths.site_dir.mkdir()
+        paths.pages_file.write_text(
+            f"{HOST}:\n  title: Guides\n{OTHER}:\n  title: O\n  listed_by_default: false\n"
+        )
+        deps.source.reconfigure()
+        html = (await signed.get("/new")).text
+        assert 'name="listed" value="1" checked>' in html  # the first host name's page says yes
+        assert f'value="{HOST}" data-listed="1" selected' in html
+        assert f'value="{OTHER}" data-listed="0"' in html
+
+    async def test_the_limit_is_said(self, signed):
+        assert "Hasta 100 MB." in (await signed.get("/new")).text
+
+
+class TestSettings:
+    async def save(self, signed, deps, doc_id: str, **changes: str) -> httpx.Response:
+        form: dict[str, Any] = {
+            "csrf": csrf_of(deps, signed),
+            "title": "Download",
+            "host": HOST,
+            "address": "/download",
+            "filename": "",
+            "disposition": "attachment",
+            "description": "",
+            "video": "",
+        }
+        form.update(changes)
+        response: httpx.Response = await signed.post(f"/d/{doc_id}", data=form)
+        return response
+
+    async def test_description_and_video_saved_changed_and_removed(self, signed, deps, paths):
+        saved = await self.save(
+            signed, deps, "download-a1b2", description="Until June.", video="https://v.example/1"
+        )
+        assert saved.status_code == 303 and saved.headers["location"] == "/d/download-a1b2?m=saved"
+        document = document_of(paths, "download-a1b2")
+        assert (document.description, document.video) == ("Until June.", "https://v.example/1")
+        assert document.updated is not None and document.created is None  # made by hand
+        await self.save(
+            signed, deps, "download-a1b2", description="Until July.", video="https://v.example/2"
+        )
+        assert document_of(paths, "download-a1b2").video == "https://v.example/2"
+        await self.save(signed, deps, "download-a1b2")  # empty fields remove the values
+        document = document_of(paths, "download-a1b2")
+        assert document.description is None and document.video is None
+        text = (paths.routes_dir / "download-a1b2" / "route.yaml").read_text()
+        assert "description" not in text and "video" not in text
+
+    async def test_a_bad_video_address_is_refused(self, signed, deps, paths):
+        before = (paths.routes_dir / "download-a1b2" / "route.yaml").read_text()
+        response = await self.save(signed, deps, "download-a1b2", video="http://v.example/1")
+        assert response.status_code == 400 and 'id="video-error"' in response.text
+        assert 'value="http://v.example/1"' in response.text  # shown again, to be corrected
+        assert (paths.routes_dir / "download-a1b2" / "route.yaml").read_text() == before
+
+    async def test_the_address_and_the_host_can_change_and_the_id_stays(self, signed, deps, paths):
+        await self.save(signed, deps, "download-a1b2", address="/moved", host=OTHER, listed="1")
+        document = document_of(paths, "download-a1b2")
+        assert (document.host, document.path, document.listed) == (OTHER, "/moved", True)
+        table = served(paths)
+        assert table.match(HOST, "/download") is None
+        assert isinstance(table.match(OTHER, "/moved"), FileMatch)
+
+    async def test_an_address_another_document_has(self, signed, deps, paths):
+        response = await self.save(signed, deps, "download-a1b2", address="/secret-k7f3q9x2")
+        assert response.status_code == 400 and "s.pdf" in response.text  # says which document
+        assert document_of(paths, "download-a1b2").path == "/download"
+        # Switched off, it may take any address: it takes none away
+        assert (await self.save(signed, deps, "off-0ff1", address="/download")).status_code == 303
+
+    async def test_what_the_form_does_not_hold_stays(self, signed, deps, paths):
+        deps.source.reconfigure(
+            Config(
+                hosts=[HOST, OTHER],
+                panel={"host": PANEL},
+                access={"team_domain": "t", "audience": "a"},
+            )
+        )
+        await self.save(signed, deps, "private-pr1v", address="/private", title="Private")
+        document = document_of(paths, "private-pr1v")
+        assert document.access and document.enabled and document.file == "p.pdf"
+
+    async def test_the_action_log_names_what_changed_never_values(self, signed, deps, paths):
+        await self.save(
+            signed,
+            deps,
+            "download-a1b2",
+            title="New title",
+            video="https://v.example/s3cr3t",
+            listed="1",
+        )
+        line = json.loads(paths.actions_file.read_text().splitlines()[-1])
+        assert line["action"] == "update" and line["id"] == "download-a1b2"
+        assert line["detail"] == "title, video" and "s3cr3t" not in paths.actions_file.read_text()
+
+    async def test_a_new_secret_address_each_time(self, signed, deps, paths):
+        token = {"csrf": csrf_of(deps, signed)}
+        seen = set()
+        for _ in range(3):
+            response = await signed.post("/d/download-a1b2/secret", data=token)
+            assert response.status_code == 303
+            seen.add(document_of(paths, "download-a1b2").path)
+        assert len(seen) == 3 and all(re.fullmatch(r"/[a-z0-9]{22}", path) for path in seen)
+        assert served(paths).match(HOST, "/download") is None  # the old address no longer works
+
+    @pytest.mark.parametrize("doc_id", ["docs-d0c5", "nothing-here-0000", "%2e%2e", ".trash"])
+    async def test_what_the_panel_does_not_edit(self, signed, deps, paths, doc_id):
+        """A folder document is made by hand; what is not a document is not found."""
+        token = {"csrf": csrf_of(deps, signed)}
+        for path in (f"/d/{doc_id}", f"/d/{doc_id}/secret"):
+            assert (await signed.post(path, data={**token, "title": "T"})).status_code == 404
+        response = await signed.post(
+            f"/d/{doc_id}/file", data=token, files={"file": ("a.pdf", PDF)}
+        )
+        assert response.status_code == 404
+        assert list(paths.incoming_dir.iterdir()) == []
+
+    async def test_a_folder_document_shows_no_form(self, signed):
+        html = (await signed.get("/d/docs-d0c5")).text
+        assert 'action="/d/docs-d0c5"' not in html and 'action="/d/docs-d0c5/file"' not in html
+        assert 'action="/d/docs-d0c5/disable"' in html and 'action="/d/docs-d0c5/delete"' in html
+
+
+class TestReplace:
+    async def test_the_file_is_replaced_and_the_old_one_is_in_the_trash(self, signed, deps, paths):
+        response = await upload(
+            signed, deps, b"%PDF-second version", "Price list 2028.pdf", "/d/download-a1b2/file"
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == "/d/download-a1b2?m=replaced"
+        folder = paths.routes_dir / "download-a1b2"
+        # The stored name stays, so the swap is one step; the reader's name follows the upload
+        assert sorted(p.name for p in folder.iterdir()) == ["catalogue.pdf", "route.yaml"]
+        assert (folder / "catalogue.pdf").read_bytes() == b"%PDF-second version"
+        document = document_of(paths, "download-a1b2")
+        assert document.file == "catalogue.pdf" and document.filename == "Price list 2028.pdf"
+        (entry,) = deps.writer.entries()
+        assert entry.kind == "file" and entry.label == "catalogue.pdf"
+        assert (paths.trash_dir / entry.name / "catalogue.pdf").read_bytes() == PDF
+        assert actions(paths) == [("replace", "download-a1b2")]
+        page = await signed.get(response.headers["location"] + "&lang=en")
+        assert "Cloudflare may still show the old file for up to 5 minutes." in page.text
+
+    async def test_another_name_for_the_reader(self, signed, deps, paths):
+        await upload(signed, deps, PDF, "x.pdf", "/d/download-a1b2/file", filename="Chosen.pdf")
+        assert document_of(paths, "download-a1b2").filename == "Chosen.pdf"
+
+    async def test_not_a_pdf_leaves_everything_as_it_was(self, signed, deps, paths):
+        response = await upload(signed, deps, b"<html>", "x.pdf", "/d/download-a1b2/file")
+        assert response.status_code == 400 and "Esto no es un PDF." in response.text
+        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == PDF
+        assert deps.writer.entries() == [] and list(paths.incoming_dir.iterdir()) == []
+
+    async def test_with_trash_days_zero_nothing_is_kept(self, signed, deps, paths):
+        deps.source.reconfigure(Config(hosts=[HOST], panel={"host": PANEL, "trash_days": 0}))
+        await upload(signed, deps, b"%PDF-new", "x.pdf", "/d/download-a1b2/file")
+        assert deps.writer.entries() == []
+        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == b"%PDF-new"
+
+
+class TestSwitches:
+    async def test_switch_off_and_on(self, signed, deps, paths):
+        token = {"csrf": csrf_of(deps, signed)}
+        off = await signed.post("/d/download-a1b2/disable", data=token)
+        assert off.status_code == 303 and not document_of(paths, "download-a1b2").enabled
+        assert served(paths).match(HOST, "/download") is None  # "not found", nothing deleted
+        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").exists()
+        on = await signed.post("/d/download-a1b2/enable", data=token)
+        assert on.status_code == 303 and document_of(paths, "download-a1b2").enabled
+        assert actions(paths) == [("disable", "download-a1b2"), ("enable", "download-a1b2")]
+
+    async def test_switching_on_is_refused_while_the_address_is_taken(self, signed, deps, paths):
+        (paths.routes_dir / "off-0ff1" / "route.yaml").write_text(
+            f"host: {HOST}\npath: /download\nfile: o.pdf\nenabled: false\n"
+        )
+        deps.source.reconfigure()
+        response = await signed.post("/d/off-0ff1/enable", data={"csrf": csrf_of(deps, signed)})
+        assert response.status_code == 409 and "catalogue.pdf" in response.text  # says which one
+        assert not document_of(paths, "off-0ff1").enabled
+        match = served(paths).match(HOST, "/download")
+        assert isinstance(match, FileMatch) and match.entry.id == "download-a1b2"
+
+    async def test_a_folder_document_can_be_switched(self, signed, deps, paths):
+        await signed.post("/d/docs-d0c5/disable", data={"csrf": csrf_of(deps, signed)})
+        document = document_of(paths, "docs-d0c5")
+        assert not document.enabled and document.dir == "files" and document.listing
+
+    async def test_a_broken_document_can_only_go_to_the_trash(self, signed, deps, paths):
+        (paths.routes_dir / "broken-b4d1").mkdir()
+        (paths.routes_dir / "broken-b4d1" / "route.yaml").write_text("host: [")
+        deps.source.reconfigure()
+        token = {"csrf": csrf_of(deps, signed)}
+        html = (await signed.get("/d/broken-b4d1")).text
+        assert 'action="/d/broken-b4d1/delete"' in html and "/enable" not in html
+        assert (await signed.post("/d/broken-b4d1/enable", data=token)).status_code == 404
+        assert (await signed.post("/d/broken-b4d1/delete", data=token)).status_code == 303
+        assert not (paths.routes_dir / "broken-b4d1").exists()
+
+
+class TestTrash:
+    async def delete(self, signed, deps, doc_id: str) -> httpx.Response:
+        token = {"csrf": csrf_of(deps, signed)}
+        response: httpx.Response = await signed.post(f"/d/{doc_id}/delete", data=token)
+        return response
+
+    async def test_delete_and_restore(self, signed, deps, paths):
+        response = await self.delete(signed, deps, "download-a1b2")
+        assert response.status_code == 303 and response.headers["location"] == "/trash?m=deleted"
+        assert served(paths).match(HOST, "/download") is None
+        (entry,) = deps.writer.entries()
+        page = (await signed.get("/trash", params={"lang": "en"})).text
+        assert "catalogue.pdf" in page and f'action="/trash/{entry.name}/restore"' in page
+        assert "Removed for good on:" in page
+        back = await signed.post(
+            f"/trash/{entry.name}/restore", data={"csrf": csrf_of(deps, signed)}
+        )
+        assert back.status_code == 303 and back.headers["location"] == "/d/download-a1b2?m=restored"
+        assert isinstance(served(paths).match(HOST, "/download"), FileMatch)
+        assert deps.writer.entries() == []
+        assert actions(paths) == [("delete", "download-a1b2"), ("restore", "download-a1b2")]
+
+    async def test_restore_with_an_address_clash(self, signed, deps, paths):
+        """It comes back switched off, and the live document keeps working."""
+        await self.delete(signed, deps, "download-a1b2")
+        (entry,) = deps.writer.entries()
+        await upload(signed, deps, b"%PDF-the new owner", address_mode="typed", address="/download")
+        back = await signed.post(
+            f"/trash/{entry.name}/restore", data={"csrf": csrf_of(deps, signed)}
+        )
+        assert back.headers["location"] == "/d/download-a1b2?m=restored_off"
+        assert not document_of(paths, "download-a1b2").enabled
+        match = served(paths).match(HOST, "/download")
+        assert isinstance(match, FileMatch) and match.path.read_bytes() == b"%PDF-the new owner"
+        page = await signed.get(back.headers["location"] + "&lang=en")
+        assert "another document has its address now" in page.text
+
+    async def test_restore_a_replaced_file(self, signed, deps, paths, clock):
+        await upload(signed, deps, b"%PDF-v2", "v2.pdf", "/d/download-a1b2/file")
+        (old,) = deps.writer.entries()
+        back = await signed.post(f"/trash/{old.name}/restore", data={"csrf": csrf_of(deps, signed)})
+        assert back.status_code == 303
+        folder = paths.routes_dir / "download-a1b2"
+        assert (folder / "catalogue.pdf").read_bytes() == PDF
+        document = document_of(paths, "download-a1b2")
+        assert document.filename is None or document.filename == "catalogue.pdf"
+        entries = deps.writer.entries()
+        assert len(entries) == 1  # the file that left took its place
+        assert (paths.trash_dir / entries[0].name / "catalogue.pdf").read_bytes() == b"%PDF-v2"
+
+    async def test_a_file_whose_document_is_gone_can_only_be_removed(self, signed, deps, paths):
+        await upload(signed, deps, b"%PDF-v2", "v2.pdf", "/d/download-a1b2/file")
+        await self.delete(signed, deps, "download-a1b2")
+        file_entry = next(e for e in deps.writer.entries() if e.kind == "file")
+        page = (await signed.get("/trash", params={"lang": "en"})).text
+        assert f'action="/trash/{file_entry.name}/restore"' not in page
+        assert "bring the document back first" in page
+        token = {"csrf": csrf_of(deps, signed)}
+        refused = await signed.post(f"/trash/{file_entry.name}/restore", data=token)
+        assert refused.status_code == 409
+        # After its document it can come back
+        document_entry = next(e for e in deps.writer.entries() if e.kind == "document")
+        await signed.post(f"/trash/{document_entry.name}/restore", data=token)
+        assert (
+            await signed.post(f"/trash/{file_entry.name}/restore", data=token)
+        ).status_code == 303
+        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == PDF
+
+    async def test_remove_now(self, signed, deps, paths):
+        await self.delete(signed, deps, "download-a1b2")
+        (entry,) = deps.writer.entries()
+        gone = await signed.post(
+            f"/trash/{entry.name}/delete", data={"csrf": csrf_of(deps, signed)}
+        )
+        assert gone.status_code == 303 and gone.headers["location"] == "/trash?m=purged"
+        assert deps.writer.entries() == [] and actions(paths)[-1] == ("purge", "download-a1b2")
+
+    async def test_with_trash_days_zero_it_is_gone_at_once(self, signed, deps, paths):
+        deps.source.reconfigure(Config(hosts=[HOST], panel={"host": PANEL, "trash_days": 0}))
+        response = await self.delete(signed, deps, "download-a1b2")
+        assert response.headers["location"] == "/?m=deleted"
+        assert deps.writer.entries() == [] and not (paths.routes_dir / "download-a1b2").exists()
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "..",
+            "%2e%2e",
+            "download-a1b2",
+            "20261203T101200Z-..",
+            "20261203T101200Z-download-a1b2%2F..",
+            "20261203T101200Z-Download-A1B2",
+            "20261203T101200Z-nothing-here-0000",
+            "20261203T101200Z-download-a1b2%00",
+            "x" * 300,
+            ".incoming",
+        ],
+    )
+    async def test_hostile_entry_values(self, signed, deps, paths, entry):
+        token = {"csrf": csrf_of(deps, signed)}
+        before = sorted(str(p) for p in paths.routes_dir.rglob("*"))
+        for action in ("restore", "delete"):
+            response = await signed.post(f"/trash/{entry}/{action}", data=token)
+            assert response.status_code == 404
+        assert sorted(str(p) for p in paths.routes_dir.rglob("*")) == before
+
+    async def test_the_daily_clean_up(self, signed, deps, paths, monkeypatch):
+        await self.delete(signed, deps, "download-a1b2")
+        (entry,) = deps.writer.entries()
+        leftover = paths.incoming_dir / "old.part"
+        leftover.write_bytes(b"cut")
+        long_ago = datetime.now(UTC).timestamp() - 7200
+        os.utime(leftover, (long_ago, long_ago))
+        await housekeeping(deps)
+        assert deps.writer.entries() == [entry] and not leftover.exists()  # 30 days: kept
+        later = datetime.now(UTC) + timedelta(days=31)
+        monkeypatch.setattr(deps.writer, "_now", lambda: later)
+        await housekeeping(deps)
+        assert deps.writer.entries() == []
+        line = json.loads(paths.actions_file.read_text().splitlines()[-1])
+        assert (
+            line["action"] == "purge" and line["id"] == "download-a1b2" and line["address"] == "-"
+        )
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes everywhere")
+async def test_nothing_is_written_outside_routes_and_panel(signed, deps, paths):
+    """The whole round of changes with every other folder read-only."""
+    paths.state_dir.mkdir()
+    paths.counters_file.write_text("{}")
+    paths.site_dir.mkdir()
+    paths.config_file.write_text(f"hosts: [{HOST}]\n")
+    locked = [paths.state_dir, paths.site_dir, paths.config_dir]
+    for folder in locked:
+        folder.chmod(0o555)
+    try:
+        before = ids(paths)
+        token = {"csrf": csrf_of(deps, signed)}
+        assert (await upload(signed, deps)).status_code == 303
+        (doc_id,) = new_ids(paths, before)
+        assert (
+            await upload(signed, deps, b"%PDF-2", "b.pdf", f"/d/{doc_id}/file")
+        ).status_code == 303
+        form = {**token, "title": "Changed", "host": HOST, "address": "/changed"}
+        assert (await signed.post(f"/d/{doc_id}", data=form)).status_code == 303
+        assert (await signed.post(f"/d/{doc_id}/secret", data=token)).status_code == 303
+        assert (await signed.post(f"/d/{doc_id}/disable", data=token)).status_code == 303
+        assert (await signed.post(f"/d/{doc_id}/delete", data=token)).status_code == 303
+        entry = next(e for e in deps.writer.entries() if e.kind == "document")
+        assert (await signed.post(f"/trash/{entry.name}/restore", data=token)).status_code == 303
+        for item in deps.writer.entries():
+            assert (await signed.post(f"/trash/{item.name}/delete", data=token)).status_code == 303
+        await housekeeping(deps)
+        assert len(actions(paths)) == 8
+    finally:
+        for folder in locked:
+            folder.chmod(0o755)
+    top = sorted(p.name for p in paths.config_dir.iterdir())
+    assert top == ["config.yaml", "panel", "routes", "site", "state"]
+    assert sorted(p.name for p in paths.state_dir.iterdir()) == ["counters.json"]
+    assert sorted(p.name for p in paths.panel_dir.iterdir()) == ["actions.log"]
+    assert yaml.safe_load(paths.config_file.read_text()) == {"hosts": [HOST]}
+
+
+class TestWhatHappensMeanwhile:
+    """The panel's last look at `routes/` is not trusted for a write: things change while an
+    upload arrives, and the last step looks again."""
+
+    async def test_the_address_is_taken_while_the_file_arrives(
+        self, signed, deps, paths, monkeypatch
+    ):
+        from pdftunnel.panel import changes
+
+        before = ids(paths)
+        real = changes._receive
+
+        async def and_then_another_takes_it(*args: Any) -> Any:
+            reader = await real(*args)
+            (paths.routes_dir / "off-0ff1" / "route.yaml").write_text(
+                f"host: {HOST}\npath: /wanted\nfile: o.pdf\n"
+            )
+            return reader
+
+        monkeypatch.setattr(changes, "_receive", and_then_another_takes_it)
+        response = await upload(signed, deps, address_mode="typed", address="/wanted")
+        assert response.status_code == 400 and 'id="address-error"' in response.text
+        assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
+
+    async def test_the_document_goes_away_while_its_new_file_arrives(
+        self, signed, deps, paths, monkeypatch
+    ):
+        import shutil
+
+        from pdftunnel.panel import changes
+
+        real = changes._receive
+
+        async def and_then_it_is_gone(*args: Any) -> Any:
+            reader = await real(*args)
+            shutil.rmtree(paths.routes_dir / "download-a1b2")
+            return reader
+
+        monkeypatch.setattr(changes, "_receive", and_then_it_is_gone)
+        response = await upload(signed, deps, b"%PDF-2", "b.pdf", "/d/download-a1b2/file")
+        assert response.status_code == 404
+        assert list(paths.incoming_dir.iterdir()) == [] and deps.writer.entries() == []
+
+    async def test_a_client_that_goes_away_in_the_middle(self, deps, paths):
+        """The upload is cut by the connection: nothing of it stays."""
+        from pdftunnel.panel import create_panel_app
+        from pdftunnel.panel.session import COOKIE
+
+        value, session = deps.sessions.issue(7)
+        token = deps.sessions.csrf_token(session).encode()
+        head = raw_body(
+            [("csrf", None, token), ("title", None, b"T"), ("host", None, HOST.encode())]
+        )
+        head = head.rsplit(f"--{BOUNDARY}--".encode(), 1)[0] + FILE_HEAD + b"%PDF-half of a file"
+        messages: list[dict[str, Any]] = []
+
+        async def receive() -> dict[str, Any]:
+            return messages.pop(0)
+
+        sent: list[Any] = []
+
+        async def send(message: Any) -> None:
+            sent.append(message)
+
+        for path in ("/new", "/d/download-a1b2/file"):
+            messages[:] = [
+                {"type": "http.request", "body": head, "more_body": True},
+                {"type": "http.disconnect"},
+            ]
+            scope = {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "POST",
+                "scheme": "https",
+                "path": path,
+                "raw_path": path.encode(),
+                "query_string": b"",
+                "root_path": "",
+                "headers": [
+                    (b"host", PANEL.encode()),
+                    (b"cookie", f"{COOKIE}={value}".encode()),
+                    (b"content-type", RAW["Content-Type"].encode()),
+                ],
+                "client": ("203.0.113.5", 4000),
+                "server": ("127.0.0.1", 8080),
+            }
+            await create_panel_app(deps)(scope, receive, send)
+            assert list(paths.incoming_dir.iterdir()) == []
+        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == PDF
+
+    async def test_a_reader_name_that_breaks_the_rule(self, signed, deps, paths):
+        response = await upload(
+            signed, deps, PDF, "x.pdf", "/d/download-a1b2/file", filename='a"b.pdf'
+        )
+        assert response.status_code == 400
+        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == PDF
+
+    async def test_a_restore_onto_an_id_that_is_taken(self, signed, deps, paths):
+        token = {"csrf": csrf_of(deps, signed)}
+        await signed.post("/d/download-a1b2/delete", data=token)
+        (entry,) = deps.writer.entries()
+        (paths.routes_dir / "download-a1b2").mkdir()
+        response = await signed.post(f"/trash/{entry.name}/restore", data=token)
+        assert response.status_code == 409 and "Ya hay un documento con este identificador." in (
+            response.text
+        )
+        assert deps.writer.entries() == [entry]
+
+    async def test_an_entry_the_panel_did_not_make_can_only_be_removed(self, signed, deps, paths):
+        odd = paths.trash_dir / "20261203T101200Z-odd-0dd1"
+        odd.mkdir(parents=True)
+        token = {"csrf": csrf_of(deps, signed)}
+        page = (await signed.get("/trash", params={"lang": "en"})).text
+        assert "Not an entry the panel made" in page and f"/trash/{odd.name}/restore" not in page
+        assert (await signed.post(f"/trash/{odd.name}/restore", data=token)).status_code == 404
+        assert (await signed.post(f"/trash/{odd.name}/delete", data=token)).status_code == 303
+        assert not odd.exists()
+
+    @pytest.mark.parametrize("action", ["secret", "disable", "enable", "delete"])
+    async def test_a_document_that_is_no_longer_there(self, signed, deps, paths, action):
+        import shutil
+
+        shutil.rmtree(paths.routes_dir / "download-a1b2")  # the panel has not looked yet
+        token = {"csrf": csrf_of(deps, signed)}
+        response = await signed.post(f"/d/download-a1b2/{action}", data=token)
+        assert response.status_code == 404

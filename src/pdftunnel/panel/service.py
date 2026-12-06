@@ -16,10 +16,13 @@ from pdftunnel import __version__
 from pdftunnel.app import LiveState, WebStartError, reload_once
 from pdftunnel.config import Config, ConfigError, ConfigWatcher, EnvSettings, load_config
 from pdftunnel.panel.actions import ActionLog
+from pdftunnel.panel.changes import housekeeping
+from pdftunnel.panel.files import Writer
 from pdftunnel.panel.limiter import SignInLimit
-from pdftunnel.panel.pages import PanelDeps, create_panel_app
+from pdftunnel.panel.pages import PanelDeps
 from pdftunnel.panel.password import HashLineError, PasswordChecker, PasswordHash, parse_hash_line
 from pdftunnel.panel.session import KEY_BYTES, SecretKeyError, Sessions, load_secret_key
+from pdftunnel.panel.web import create_panel_app
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.store import DocumentStore
 from pdftunnel.web.middleware import AddressRule
@@ -29,6 +32,7 @@ log = logging.getLogger(__name__)
 # An upload that is still arriving at the stop is cut after this; its part file goes away at
 # the next start. So the panel always stops with exit code 0
 STOP_GRACE_SECONDS = 5
+DAY_SECONDS = 24 * 60 * 60.0
 
 
 def _needs_panel_host(config: Config) -> list[str]:
@@ -115,6 +119,8 @@ async def run_admin(env: EnvSettings, paths: ConfigPaths) -> int:
         # a new value at every try would walk around the sign-in limit
         rule=AddressRule(trusted_proxies=env.trusted_proxies, header=env.client_ip_header),
         version=__version__,
+        writer=Writer(paths),
+        refresh=live.poll_documents,
     )
     server = uvicorn.Server(
         uvicorn.Config(
@@ -156,18 +162,27 @@ async def run_admin(env: EnvSettings, paths: ConfigPaths) -> int:
             await asyncio.sleep(env.reload_seconds)
             reload_once(steps, failures)
 
+    async def daily() -> None:
+        while True:
+            await housekeeping(deps)
+            await asyncio.sleep(DAY_SECONDS)
+
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, _note_signal, server, sig)
-    task = asyncio.create_task(watch(), name="panel-watch")
+    tasks = [
+        asyncio.create_task(watch(), name="panel-watch"),
+        asyncio.create_task(daily(), name="panel-daily"),
+    ]
     try:
         try:
             await server.serve()
         except SystemExit as exc:
             raise WebStartError(f"web server exited with {exc.code}") from exc
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         log.info("Stopped")
     return 0
 

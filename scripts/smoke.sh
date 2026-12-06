@@ -243,6 +243,63 @@ grep -qi 'Secure; HttpOnly; SameSite=Strict' <<<"$SIGNED" || panel_fail "the coo
 panel -H "Cookie: $COOKIE" "$BASE/" | grep -q 'href="/d/catalogue-k3f9"' || panel_fail "the documents are not listed"
 [ -s "$CONFIG/panel/secret.key" ] || panel_fail "no secret.key was made"
 grep -q '"action": "login"' "$CONFIG/panel/actions.log" || panel_fail "the sign-in is not in the action log"
+
+echo "== the panel writes, and the public container serves it"
+# The public container again, next to the panel, with its own mounts: routes/ read-only
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+docker run -d --name "$NAME" $AS_ME \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+  $MOUNTS -e TUNNEL_MODE=external -e RELOAD_SECONDS=1 -p 127.0.0.1::8080 \
+  "$IMAGE" >/dev/null
+PUBLIC="http://127.0.0.1:$(docker port "$NAME" 8080 | head -1 | sed 's/.*://')"
+public_code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $HOST" "$PUBLIC$1"; }
+for _ in $(seq 1 50); do
+  [ "$(public_code /healthz)" = 200 ] && break
+  sleep 0.2
+done
+TOKEN="$(panel -H "Cookie: $COOKIE" "$BASE/new" | grep -o 'name="csrf" value="[^"]*"' | head -1 | sed 's/.*value="//; s/"$//')"
+[ -n "$TOKEN" ] || panel_fail "no csrf token on the upload form"
+signed() { panel -H "Cookie: $COOKIE" "$@"; }
+printf '%%PDF-1.4\nfirst\n%%%%EOF\n' > "$WORK/first.pdf"
+printf '%%PDF-1.4\nsecond\n%%%%EOF\n' > "$WORK/second.pdf"
+printf 'not a pdf\n' > "$WORK/fake.pdf"
+UPLOADED="$(signed -D - -o /dev/null -F "csrf=$TOKEN" -F 'title=Smoke upload' -F "host=$HOST" \
+  -F address_mode=typed -F address=/smoke-upload -F enabled=1 -F "file=@$WORK/first.pdf" "$BASE/new")"
+grep -qi '^HTTP/1.1 303' <<<"$UPLOADED" || panel_fail "the upload: $UPLOADED"
+DOC="$(grep -i '^location:' <<<"$UPLOADED" | sed 's|.*/d/||; s/?.*//' | tr -d '\r')"
+[ -d "$CONFIG/routes/$DOC" ] || panel_fail "no folder for the uploaded document ($DOC)"
+for _ in $(seq 1 25); do  # within 5 seconds
+  [ "$(public_code /smoke-upload)" = 200 ] && break
+  sleep 0.2
+done
+[ "$(public_code /smoke-upload)" = 200 ] || panel_fail "the public container does not serve the upload within 5 seconds"
+curl -s -H "Host: $HOST" "$PUBLIC/smoke-upload" | cmp -s - "$WORK/first.pdf" || panel_fail "the served upload differs"
+status="$(signed -o /dev/null -w '%{http_code}' -F "csrf=$TOKEN" -F 'title=Fake' -F "host=$HOST" -F "file=@$WORK/fake.pdf" "$BASE/new")"
+[ "$status" = 400 ] || panel_fail "a file that is not a PDF returned $status"
+status="$(signed -o /dev/null -w '%{http_code}' -F "csrf=$TOKEN" -F "file=@$WORK/second.pdf" "$BASE/d/$DOC/file")"
+[ "$status" = 303 ] || panel_fail "replacing the file returned $status"
+curl -s -H "Host: $HOST" "$PUBLIC/smoke-upload" | cmp -s - "$WORK/second.pdf" || panel_fail "the replaced file is not served at once"
+status="$(signed -o /dev/null -w '%{http_code}' -d "csrf=$TOKEN" "$BASE/d/$DOC/delete")"
+[ "$status" = 303 ] || panel_fail "deleting returned $status"
+for _ in $(seq 1 25); do
+  [ "$(public_code /smoke-upload)" = 404 ] && break
+  sleep 0.2
+done
+[ "$(public_code /smoke-upload)" = 404 ] || panel_fail "a deleted document is still served"
+ENTRY="$(ls "$CONFIG/routes/.trash" | grep -- "-$DOC\$" | tail -1)"
+[ -d "$CONFIG/routes/.trash/$ENTRY/document" ] || panel_fail "the deleted document is not in the trash"
+status="$(signed -o /dev/null -w '%{http_code}' -d "csrf=$TOKEN" "$BASE/trash/$ENTRY/restore")"
+[ "$status" = 303 ] || panel_fail "restoring returned $status"
+for _ in $(seq 1 25); do
+  [ "$(public_code /smoke-upload)" = 200 ] && break
+  sleep 0.2
+done
+[ "$(public_code /smoke-upload)" = 200 ] || panel_fail "a restored document is not served"
+[ -z "$(ls -A "$CONFIG/routes/.incoming")" ] || panel_fail "something was left in routes/.incoming"
+[ "$(stat -c '%a' "$CONFIG/routes/$DOC/route.yaml")" = 644 ] || panel_fail "the mode of route.yaml"
+docker stop -t 15 "$NAME" >/dev/null
+EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
+[ "$EXIT" = 0 ] || fail "the public container's exit code is $EXIT"
 docker stop -t 15 "$PANEL_NAME" >/dev/null
 EXIT="$(docker inspect -f '{{.State.ExitCode}}' "$PANEL_NAME")"
 [ "$EXIT" = 0 ] || panel_fail "the panel's exit code is $EXIT"

@@ -1,0 +1,34 @@
+{% extends "layout.html" %}
+{% block content %}
+{% if not entries %}
+<p class="empty">{{ words["panel.trash.none"] }}</p>
+{% endif %}
+<ul class="documents">
+  {% for entry in entries %}
+  <li class="card">
+    <span class="name">{{ entry.label }}</span>
+    <span class="facts">
+      <span class="mark">{{ words["panel.trash.kind." ~ entry.kind] }}</span>
+      <span>{{ entry.id }}</span>
+      <span>{{ words["panel.trash.deleted"] }}: {{ entry.deleted }}</span>
+      <span>{{ words["panel.trash.removed_on"] }}: {{ entry.removed_on }}</span>
+    </span>
+    {% if entry.note %}
+    <span class="problem">{{ entry.note }}</span>
+    {% endif %}
+    <span class="actions">
+      {% if entry.restorable %}
+      <form method="post" action="/trash/{{ entry.name }}/restore">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit">{{ words["panel.trash.restore"] }}</button>
+      </form>
+      {% endif %}
+      <form method="post" action="/trash/{{ entry.name }}/delete">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="danger">{{ words["panel.trash.purge"] }}</button>
+      </form>
+    </span>
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

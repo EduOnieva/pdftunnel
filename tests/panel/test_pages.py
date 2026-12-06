@@ -234,7 +234,7 @@ class TestOneDocument:
         assert "<strong>3</strong>" in html
         assert "Requests for the whole file that reached pdftunnel" in html
         assert "(300 s)" in html  # cache.max_age
-        assert "<form" in html and html.count("<form") == 1  # only the sign-out: no forms yet
+        assert 'action="/d/download-a1b2"' in html and 'action="/d/download-a1b2/file"' in html
 
     async def test_a_folder_document_is_made_by_hand(self, signed):
         html = (await signed.get("/d/docs-d0c5", params={"lang": "en"})).text

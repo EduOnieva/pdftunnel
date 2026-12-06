@@ -8,6 +8,7 @@ Access settings) is checked again on every `resolve`, without reading a file.
 import logging
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from pdftunnel.config.schema import ROUTE_FILE, Config, Document
 log = logging.getLogger(__name__)
 
 ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,40}-[a-z0-9]{4}")
+READABLE_LONGEST = 40
 
 # What a folder looked like at the last scan: the signature of its route.yaml, or "link" for a
 # folder that is a symbolic link
@@ -67,6 +69,18 @@ class Documents:
         served = len(self.served)
         broken = len(self.broken)
         return f"{served} served, {len(self.entries) - served - broken} off, {broken} broken"
+
+
+def readable_part(label: str) -> str:
+    """The readable part of an id, from a title: lower case, no accents, a-z0-9 and single
+    hyphens, at most 40 characters, `doc` when nothing is left."""
+    plain = "".join(
+        char
+        for char in unicodedata.normalize("NFKD", label.lower())
+        if not unicodedata.combining(char)
+    )
+    text = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
+    return text[:READABLE_LONGEST].rstrip("-") or "doc"
 
 
 def read_document(folder: Path) -> _Parsed:

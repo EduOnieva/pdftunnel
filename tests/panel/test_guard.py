@@ -418,7 +418,7 @@ class TestTheGuardAlone:
             panel_host=lambda: PANEL,
             sessions=deps.sessions,
             rule=deps.rule,
-            uploads=frozenset({"/new"}),
+            uploads=lambda path: path == "/new",
         )
         read = 0
 

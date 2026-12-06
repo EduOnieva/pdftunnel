@@ -1,0 +1,484 @@
+"""The panel's pages that change something: upload, settings, file, switches, the trash.
+
+Each change ends in one step under `deps.changes`: the look at the other documents (an address
+that a switched-on document already has) and the renames. What the panel knows from its last
+look at `routes/` is not trusted for a write: the folder is read again, inside the lock.
+"""
+
+import asyncio
+import contextlib
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, Response
+from starlette.requests import ClientDisconnect
+
+from pdftunnel.config.schema import Document
+from pdftunnel.panel.address import document_folder, trash_entry_name
+from pdftunnel.panel.files import ChangeError, TrashEntry, clean_file_name, secret_address
+from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY
+from pdftunnel.panel.pages import (
+    PanelDeps,
+    document_page,
+    host_choices,
+    not_found,
+    render,
+    upload_limit,
+    words_of,
+)
+from pdftunnel.panel.settings import Settings, changed_fields, read_settings
+from pdftunnel.panel.upload import UploadReader, UploadRefusedError, boundary_of
+from pdftunnel.store import Documents, DocumentStore, Entry, read_document
+from pdftunnel.web.middleware import client_ip
+
+MEBIBYTE = 1024 * 1024
+UPLOAD_PATH = re.compile(r"/new|/d/[^/]+/file")
+
+
+def is_upload(path: str) -> bool:
+    """The two addresses whose body is a file: the guard leaves it unread for them."""
+    return UPLOAD_PATH.fullmatch(path) is not None
+
+
+def _now() -> datetime:
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+def _fresh(deps: PanelDeps) -> Documents:
+    """`routes/` as it is on disk now."""
+    store = DocumentStore(deps.paths.routes_dir)
+    store.scan()
+    return store.resolve(deps.source.config)
+
+
+def _holder(documents: Documents, host: str, path: str, but: str | None) -> Entry | None:
+    """The switched-on document that has this address, other than `but`."""
+    for entry in documents.served:
+        document = entry.document
+        if (
+            entry.id != but
+            and document is not None
+            and (document.host, document.path)
+            == (
+                host,
+                path,
+            )
+        ):
+            return entry
+    return None
+
+
+def _label(entry: Entry) -> str:
+    return entry.document.label if entry.document is not None else entry.id
+
+
+def _to(address: str, done: str = "") -> Response:
+    return Response(
+        status_code=303, headers={"location": f"{address}?m={done}" if done else address}
+    )
+
+
+def _discard(part: Path) -> None:
+    """An upload that will not become a document: its part file goes at once."""
+    part.unlink(missing_ok=True)
+
+
+def _keep(deps: PanelDeps) -> bool:
+    """Whether what is deleted or replaced goes to the trash; `trash_days: 0` keeps nothing."""
+    return deps.source.config.panel.trash_days > 0
+
+
+class _Refused(Exception):  # noqa: N818 - an answer, not an error
+    def __init__(self, response: Response) -> None:
+        super().__init__()
+        self.response = response
+
+
+async def _receive(request: Request, deps: PanelDeps, part: Path, on_fields: Any) -> UploadReader:
+    """Read an upload into `part`. Raises `UploadRefusedError` with nothing left on disk."""
+    limit = deps.source.config.panel.upload_max_mb * MEBIBYTE
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit + MEBIBYTE:
+        raise UploadRefusedError(413, "panel.error.too_big")  # at once: not a byte is read
+    boundary = boundary_of(request.headers.get("content-type"))
+    if boundary is None:
+        raise UploadRefusedError(400, "panel.error.form")
+    session = request.scope.get(SESSION_KEY)
+    reader = UploadReader(
+        boundary,
+        part,
+        limit,
+        lambda token: deps.sessions.csrf_matches(session, token),
+        on_fields,
+    )
+    try:
+        async for chunk in request.stream():
+            reader.feed(chunk)
+        reader.finish()
+    except (UploadRefusedError, ClientDisconnect):
+        reader.close()
+        _discard(part)
+        raise
+    return reader
+
+
+def register_changes(app: FastAPI, deps: PanelDeps) -> None:
+    writer = deps.writer
+
+    def address_of(request: Request) -> str:
+        return client_ip(request.scope, deps.rule)
+
+    def error_text(request: Request, refusal: UploadRefusedError) -> str:
+        megabytes = deps.source.config.panel.upload_max_mb
+        return words_of(request, deps)[refusal.key].format(megabytes=megabytes)
+
+    def field_texts(request: Request, errors: dict[str, str], **values: str) -> dict[str, str]:
+        texts = words_of(request, deps)
+        return {name: texts[key].format(**values) for name, key in errors.items()}
+
+    # ---- a new document
+
+    def new_page(
+        request: Request,
+        status: int = 200,
+        values: dict[str, Any] | None = None,
+        errors: dict[str, str] | None = None,
+        problem: str = "",
+    ) -> HTMLResponse:
+        choices = host_choices(deps)
+        first = choices[0] if choices else {"name": "", "listed": False}
+        shown = {
+            "title": "",
+            "host": first["name"],
+            "address": "",
+            "address_mode": "secret",
+            "filename": "",
+            "disposition": "inline",
+            "description": "",
+            "video": "",
+            "listed": first["listed"],
+            "enabled": True,
+            **(values or {}),
+        }
+        return render(
+            request,
+            deps,
+            "new.html",
+            "panel.new.title",
+            status,
+            values=shown,
+            errors=errors or {},
+            problem=problem,
+            hosts=choices,
+            **upload_limit(deps, words_of(request, deps)),
+        )
+
+    def typed_values(form: dict[str, str]) -> dict[str, Any]:
+        """What the person typed, to show the form again without making them type it twice."""
+        values: dict[str, Any] = {
+            name: form.get(name, "")
+            for name in ("title", "host", "address", "filename", "description", "video")
+        }
+        values["address_mode"] = form.get("address_mode", "secret")
+        values["disposition"] = form.get("disposition", "inline")
+        values["listed"] = "listed" in form
+        values["enabled"] = "enabled" in form
+        return values
+
+    @app.api_route("/new", methods=["GET", "HEAD"], include_in_schema=False)
+    async def new(request: Request) -> Response:
+        return new_page(request)
+
+    @app.post("/new", include_in_schema=False)
+    async def create(request: Request) -> Response:
+        hosts = list(deps.source.config.hosts)
+        chosen: list[Settings] = []
+        seen: dict[str, str] = {}
+
+        def on_fields(fields: dict[str, str], upload_name: str) -> None:
+            # The text fields are in and the file is about to start: a mistake here is
+            # answered at once, and the file is not read
+            seen.update(fields)
+            settings = read_settings(fields, hosts, upload_name=upload_name)
+            if settings.errors:
+                raise UploadRefusedError(400, "panel.error.check", settings.errors)
+            holder = _holder(_fresh(deps), settings.data["host"], settings.data["path"], None)
+            if holder is not None and settings.data["enabled"]:
+                raise UploadRefusedError(
+                    400, "panel.error.check", {"address": "panel.error.address_taken"}
+                )
+            chosen.append(settings)
+
+        part = writer.new_part()
+        try:
+            await _receive(request, deps, part, on_fields)
+        except ClientDisconnect:
+            return Response(status_code=400)
+        except UploadRefusedError as refusal:
+            others = _fresh(deps)
+            holder = _holder(others, seen.get("host", ""), _typed_path(seen), None)
+            errors = field_texts(request, refusal.errors, other=_label(holder) if holder else "")
+            problem = error_text(request, refusal)
+            if refusal.key in ("panel.error.file", "panel.error.not_pdf", "panel.error.too_big"):
+                errors["file"], problem = problem, ""
+            return new_page(request, refusal.status, typed_values(seen), errors, problem)
+        settings = chosen[0]
+        now = _now()
+        document = settings.document(created=now, updated=now)
+        async with deps.changes:
+            # Again, now that the file is here: another upload may have taken the address
+            holder = _holder(_fresh(deps), document.host, document.path, None)
+            if holder is not None and document.enabled:
+                _discard(part)
+                errors = field_texts(
+                    request, {"address": "panel.error.address_taken"}, other=_label(holder)
+                )
+                return new_page(request, 400, typed_values(seen), errors)
+            doc_id = await asyncio.to_thread(writer.new_id, document.label)
+            await asyncio.to_thread(writer.create, doc_id, part, document)
+            deps.refresh()
+        deps.actions.record("create", address_of(request), doc_id, f"{document.host}")
+        return _to(f"/d/{doc_id}", "created")
+
+    # ---- one document
+
+    def current(raw_id: str) -> tuple[str, Document | str]:
+        """The document of an address as it is on disk now: its id and what its route.yaml
+        gives. Raises `_Refused` when the address is not a document's."""
+        folder = document_folder(deps.paths.routes_dir, raw_id)
+        if folder is None or folder.is_symlink() or not folder.is_dir():
+            raise _Refused(not_found())
+        return raw_id, read_document(folder)
+
+    def editable(raw_id: str) -> tuple[str, Document]:
+        """As `current`, for what only a document the panel made can do."""
+        doc_id, document = current(raw_id)
+        if isinstance(document, str) or document.is_dir or document.file is None:
+            raise _Refused(not_found())
+        return doc_id, document
+
+    def shown(request: Request, doc_id: str, **more: Any) -> Response:
+        """The document's page with a problem on it, from the panel's own view of it."""
+        entry = deps.source.documents.get(doc_id) or _fresh(deps).get(doc_id)
+        if entry is None:
+            return not_found()
+        return document_page(request, deps, entry, **more)
+
+    @app.post("/d/{raw_id}", include_in_schema=False)
+    async def save(request: Request, raw_id: str) -> Response:
+        form: dict[str, str] = request.scope.get(FORM_KEY, {})
+        try:
+            async with deps.changes:
+                doc_id, before = editable(raw_id)
+                settings = read_settings(form, list(deps.source.config.hosts), current=before)
+                holder = None
+                if not settings.errors:
+                    holder = _holder(
+                        _fresh(deps), settings.data["host"], settings.data["path"], doc_id
+                    )
+                    if holder is not None and before.enabled:
+                        settings.errors["address"] = "panel.error.address_taken"
+                if settings.errors:
+                    errors = field_texts(
+                        request, settings.errors, other=_label(holder) if holder else ""
+                    )
+                    values = {**typed_values(form), "address": form.get("address", "")}
+                    return shown(request, doc_id, status=400, values=values, errors=errors)
+                after = settings.document(updated=_now())
+                await asyncio.to_thread(writer.save, doc_id, after)
+                deps.refresh()
+        except _Refused as refused:
+            return refused.response
+        changed = changed_fields(before, after)
+        deps.actions.record("update", address_of(request), doc_id, ", ".join(changed) or "-")
+        return _to(f"/d/{doc_id}", "saved")
+
+    @app.post("/d/{raw_id}/file", include_in_schema=False)
+    async def replace(request: Request, raw_id: str) -> Response:
+        try:
+            doc_id, _ = editable(raw_id)
+        except _Refused as refused:
+            return refused.response
+        names: list[str] = []
+
+        def on_fields(fields: dict[str, str], upload_name: str) -> None:
+            name = fields.get("filename", "").strip() or clean_file_name(upload_name)
+            try:
+                Document(host="x.example", path="/x", file="x.pdf", filename=name)
+            except ValueError as exc:
+                raise UploadRefusedError(
+                    400, "panel.error.check", {"file": "panel.error.filename"}
+                ) from exc
+            names.append(name)
+
+        part = writer.new_part()
+        try:
+            await _receive(request, deps, part, on_fields)
+        except ClientDisconnect:
+            return Response(status_code=400)
+        except UploadRefusedError as refusal:
+            errors = field_texts(request, refusal.errors) or {"file": error_text(request, refusal)}
+            return shown(request, doc_id, status=refusal.status, errors=errors)
+        try:
+            async with deps.changes:
+                doc_id, before = editable(raw_id)  # again: it may have gone meanwhile
+                stored = before.file or ""
+                reader_name = before.filename or stored
+                await asyncio.to_thread(
+                    writer.replace_file, doc_id, stored, part, _keep(deps), reader_name
+                )
+                after = before.model_copy(update={"filename": names[0], "updated": _now()})
+                await asyncio.to_thread(writer.save, doc_id, after)
+                deps.refresh()
+        except _Refused as refused:
+            _discard(part)
+            return refused.response
+        deps.actions.record("replace", address_of(request), doc_id, "file")
+        return _to(f"/d/{doc_id}", "replaced")
+
+    @app.post("/d/{raw_id}/secret", include_in_schema=False)
+    async def new_secret(request: Request, raw_id: str) -> Response:
+        try:
+            async with deps.changes:
+                doc_id, before = editable(raw_id)
+                after = before.model_copy(update={"path": secret_address(), "updated": _now()})
+                await asyncio.to_thread(writer.save, doc_id, after)
+                deps.refresh()
+        except _Refused as refused:
+            return refused.response
+        deps.actions.record("update", address_of(request), doc_id, "path")
+        return _to(f"/d/{doc_id}", "secret")
+
+    async def switch(request: Request, raw_id: str, on: bool) -> Response:
+        try:
+            async with deps.changes:
+                doc_id, before = current(raw_id)
+                if isinstance(before, str):
+                    return not_found()  # a broken document can only go to the trash
+                if on:
+                    holder = _holder(_fresh(deps), before.host, before.path, doc_id)
+                    if holder is not None:
+                        # Refused while a switched-on document has the address; say which one
+                        text = words_of(request, deps)["panel.error.address_taken"]
+                        return shown(
+                            request, doc_id, status=409, problem=text.format(other=_label(holder))
+                        )
+                after = before.model_copy(update={"enabled": on, "updated": _now()})
+                await asyncio.to_thread(writer.save, doc_id, after)
+                deps.refresh()
+        except _Refused as refused:
+            return refused.response
+        deps.actions.record("enable" if on else "disable", address_of(request), doc_id)
+        return _to(f"/d/{doc_id}", "enabled" if on else "disabled")
+
+    @app.post("/d/{raw_id}/enable", include_in_schema=False)
+    async def enable(request: Request, raw_id: str) -> Response:
+        return await switch(request, raw_id, on=True)
+
+    @app.post("/d/{raw_id}/disable", include_in_schema=False)
+    async def disable(request: Request, raw_id: str) -> Response:
+        return await switch(request, raw_id, on=False)
+
+    @app.post("/d/{raw_id}/delete", include_in_schema=False)
+    async def delete(request: Request, raw_id: str) -> Response:
+        try:
+            async with deps.changes:
+                doc_id, _ = current(raw_id)
+                await asyncio.to_thread(writer.delete, doc_id, _keep(deps))
+                deps.refresh()
+        except _Refused as refused:
+            return refused.response
+        deps.actions.record("delete", address_of(request), doc_id)
+        return _to("/trash" if _keep(deps) else "/", "deleted")
+
+    # ---- the trash
+
+    def entry_of(raw: str) -> TrashEntry:
+        name = trash_entry_name(raw)
+        entry = writer.entry(name) if name is not None else None
+        if entry is None:
+            raise _Refused(not_found())
+        return entry
+
+    def trash_problem(request: Request, key: str) -> Response:
+        """Back to the trash page, with what went wrong on it."""
+        return render(
+            request,
+            deps,
+            "trash.html",
+            "panel.nav.trash",
+            409,
+            entries=[],
+            problem=words_of(request, deps)[key],
+        )
+
+    @app.post("/trash/{raw}/restore", include_in_schema=False)
+    async def restore(request: Request, raw: str) -> Response:
+        done = "restored"
+        try:
+            async with deps.changes:
+                entry = entry_of(raw)
+                if entry.kind == "document":
+                    parsed = read_document(writer.trash / entry.name / "document")
+                    clash = (
+                        isinstance(parsed, Document)
+                        and parsed.enabled
+                        and _holder(_fresh(deps), parsed.host, parsed.path, entry.doc_id)
+                        is not None
+                    )
+                    await asyncio.to_thread(writer.restore_document, entry, clash)
+                    done = "restored_off" if clash else "restored"
+                elif entry.kind == "file":
+                    folder = document_folder(deps.paths.routes_dir, entry.doc_id)
+                    document = read_document(folder) if folder is not None else ""
+                    if isinstance(document, str) or document.file != entry.file:
+                        # Its document is gone: it can only be removed, or brought back
+                        # after its document
+                        return trash_problem(request, "panel.error.no_document")
+                    reader_name = document.filename or document.file
+                    await asyncio.to_thread(writer.restore_file, entry, _keep(deps), reader_name)
+                    after = document.model_copy(
+                        update={"filename": entry.filename or document.filename, "updated": _now()}
+                    )
+                    await asyncio.to_thread(writer.save, entry.doc_id, after)
+                else:
+                    return not_found()
+                deps.refresh()
+        except _Refused as refused:
+            return refused.response
+        except ChangeError as error:
+            return trash_problem(request, error.key)
+        deps.actions.record("restore", address_of(request), entry.doc_id, entry.kind)
+        return _to(f"/d/{entry.doc_id}", done)
+
+    @app.post("/trash/{raw}/delete", include_in_schema=False)
+    async def purge(request: Request, raw: str) -> Response:
+        try:
+            async with deps.changes:
+                entry = entry_of(raw)
+                await asyncio.to_thread(writer.purge, entry.name)
+        except _Refused as refused:
+            return refused.response
+        deps.actions.record("purge", address_of(request), entry.doc_id, entry.kind)
+        return _to("/trash", "purged")
+
+
+def _typed_path(form: dict[str, str]) -> str:
+    typed = form.get("address", "").strip()
+    return typed if typed.startswith("/") or not typed else f"/{typed}"
+
+
+async def housekeeping(deps: PanelDeps) -> None:
+    """At the start and then once a day: empty the trash of what is older than
+    `panel.trash_days`, and remove what unfinished uploads left behind an hour ago or more.
+    In a thread: removing a big folder is slow, and `/healthz` must keep answering."""
+    with contextlib.suppress(OSError):
+        days = deps.source.config.panel.trash_days
+        async with deps.changes:
+            removed = await asyncio.to_thread(deps.writer.purge_old, days)
+        for name in removed:
+            deps.actions.record("purge", "-", name.partition("-")[2], "older than trash_days")
+        await asyncio.to_thread(deps.writer.clean_incoming)

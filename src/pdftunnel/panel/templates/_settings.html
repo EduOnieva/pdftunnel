@@ -1,0 +1,56 @@
+{# The settings of one document: the fields the two forms share. `values` holds what to show,
+   `errors` a text per field that has a problem. #}
+{% macro problem(name) %}
+{% if errors[name] %}
+<p class="error" id="{{ name }}-error">{{ errors[name] }}</p>
+{% endif %}
+{% endmacro %}
+
+{% macro fields(values, errors, hosts, typed_only) %}
+<label for="title">{{ words["panel.field.title"] }}</label>
+<input id="title" name="title" type="text" required maxlength="120" value="{{ values.title }}">
+{{ problem("title") }}
+
+<label for="host">{{ words["panel.field.host"] }}</label>
+<select id="host" name="host">
+  {% for host in hosts %}
+  <option value="{{ host.name }}" data-listed="{{ "1" if host.listed else "0" }}"{% if host.name == values.host %} selected{% endif %}>{{ host.name }}</option>
+  {% endfor %}
+</select>
+{{ problem("host") }}
+
+{% if typed_only %}
+<label for="address">{{ words["panel.field.address"] }}</label>
+<input id="address" name="address" type="text" required value="{{ values.address }}">
+{% else %}
+<fieldset>
+  <legend>{{ words["panel.field.address"] }}</legend>
+  <label class="choice"><input type="radio" name="address_mode" value="secret"{% if values.address_mode != "typed" %} checked{% endif %}> {{ words["panel.field.address.secret"] }}</label>
+  <label class="choice"><input type="radio" name="address_mode" value="typed"{% if values.address_mode == "typed" %} checked{% endif %}> {{ words["panel.field.address.typed"] }}</label>
+  <input id="address" name="address" type="text" value="{{ values.address }}" placeholder="/price-list" aria-label="{{ words["panel.field.address"] }}">
+</fieldset>
+{% endif %}
+{{ problem("address") }}
+
+<label for="filename">{{ words["panel.field.filename"] }}</label>
+<input id="filename" name="filename" type="text" value="{{ values.filename }}">
+<p class="small">{{ words["panel.field.filename.hint"] }}</p>
+{{ problem("filename") }}
+
+<label for="disposition">{{ words["panel.field.disposition"] }}</label>
+<select id="disposition" name="disposition">
+  <option value="inline"{% if values.disposition != "attachment" %} selected{% endif %}>{{ words["panel.field.inline"] }}</option>
+  <option value="attachment"{% if values.disposition == "attachment" %} selected{% endif %}>{{ words["panel.field.attachment"] }}</option>
+</select>
+
+<label for="description">{{ words["panel.field.description"] }}</label>
+<input id="description" name="description" type="text" maxlength="200" value="{{ values.description }}">
+{{ problem("description") }}
+
+<label for="video">{{ words["panel.field.video"] }}</label>
+<input id="video" name="video" type="text" maxlength="500" value="{{ values.video }}" placeholder="https://">
+{{ problem("video") }}
+
+<label class="choice"><input id="listed" type="checkbox" name="listed" value="1"{% if values.listed %} checked{% endif %}> {{ words["panel.field.listed"] }}</label>
+<p class="small">{{ words["panel.field.listed.hint"] }}</p>
+{% endmacro %}

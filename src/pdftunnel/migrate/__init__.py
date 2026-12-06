@@ -8,9 +8,7 @@ the folder a 2.0 folder, so a failure before it leaves 1.x working.
 
 import hashlib
 import json
-import re
 import shutil
-import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,8 +27,8 @@ from pdftunnel.config.pages import Page
 from pdftunnel.config.schema import ROUTE_FILE, Document, check_host_name
 from pdftunnel.migrate import v1
 from pdftunnel.paths import ConfigPaths
+from pdftunnel.store import readable_part
 
-READABLE_LONGEST = 40
 FILES_DIR = "files"  # what a folder route's folder is called in its document
 
 
@@ -45,18 +43,6 @@ class MigrateError(Exception):
 class HalfDoneError(Exception):
     """`--no-dry-run` could not finish: the step it was at, and why. `config.yaml` is written
     last, so it is still the 1.x file and 1.x still works with the folder."""
-
-
-def readable_part(label: str) -> str:
-    """The readable part of an id: lower case, no accents, a-z0-9 and single hyphens, at most
-    40 characters, `doc` when nothing is left."""
-    plain = "".join(
-        char
-        for char in unicodedata.normalize("NFKD", label.lower())
-        if not unicodedata.combining(char)
-    )
-    text = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
-    return text[:READABLE_LONGEST].rstrip("-") or "doc"
 
 
 @dataclass

@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% import "_settings.html" as settings with context %}
+{% block content %}
+{# The text fields come before the file: the server has them, checked, before the file's
+   first byte arrives. A mistake in the address must not cost an upload of 100 MB. #}
+<form method="post" action="/new" enctype="multipart/form-data" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ settings.fields(values, errors, hosts, false) }}
+  <label class="choice"><input type="checkbox" name="enabled" value="1"{% if values.enabled %} checked{% endif %}> {{ words["panel.field.enabled"] }}</label>
+
+  <label for="file">{{ words["panel.field.pdf"] }}</label>
+  <input id="file" name="file" type="file" accept="application/pdf,.pdf" required>
+  <p class="small" id="file-note" data-limit="{{ megabytes }}">{{ limit }}</p>
+  {{ settings.problem("file") }}
+  <button type="submit" class="primary">{{ words["panel.new.submit"] }}</button>
+</form>
+{% endblock %}
