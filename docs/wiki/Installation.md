@@ -163,6 +163,14 @@ stands in front: a request that arrives that way did not pass through Cloudflare
 For the panel on your own machine, `panel.host: localhost:8081` works with the compose file's
 port: browsers keep the sign-in cookie on `http://localhost` (tried with Chrome).
 
+To try both sides together, the public side needs another name than the panel: `panel.host`
+must not be one of `hosts:`, and the two are compared without the port, so `localhost` and
+`localhost:8081` clash (`panel.host: must not be one of hosts:`). Give the public side
+`docs.localhost` in `hosts:` and open it at `http://docs.localhost:8080/`: a browser takes
+every name that ends in `.localhost` as the machine itself (tried with Chrome). The links the
+panel shows start with `https://` and have no port; on a local try, open the same address
+with `http://` and the port.
+
 ## Image tags and updating
 
 | Tag | Tracks |
