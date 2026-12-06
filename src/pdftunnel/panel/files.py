@@ -57,6 +57,7 @@ _KEYS = (
     "access",
     "created",
     "updated",
+    "pinned",
 )
 
 
@@ -96,7 +97,7 @@ def secret_address() -> str:
 def document_data(document: Document) -> dict[str, Any]:
     """A document as the panel writes it: the keys in their order, times in UTC with seconds."""
     data = document.model_dump(mode="json", exclude_none=True)
-    for name in ("created", "updated"):
+    for name in ("created", "updated", "pinned"):
         moment = getattr(document, name)
         if moment is not None:
             data[name] = moment.astimezone(UTC).strftime(_TIME)

@@ -119,6 +119,121 @@ async def test_the_three_orders(client, site, paths, deps, order, expected):
     assert card_titles((await client.get("/")).text) == expected
 
 
+ORDERS = {
+    # As test_the_three_orders: Documents is a folder without `created`, the oldest
+    "newest": ["Download", "Catálogo 2026.pdf", "Documents"],
+    "oldest": ["Documents", "Catálogo 2026.pdf", "Download"],
+    "title": ["Catálogo 2026.pdf", "Documents", "Download"],
+}
+IDS = {"Download": "download-a1b2", "Catálogo 2026.pdf": "catalogue-k3f9", "Documents": "docs-d0c5"}
+PINNED_MARK = '<span class="badge">Pinned</span>'
+
+
+@pytest.mark.parametrize("order", list(ORDERS))
+async def test_without_a_pin_the_order_is_the_pages_and_no_card_has_the_mark(
+    client, site, paths, deps, order
+):
+    reload(deps, paths, {HOST: {"title": "T", "order": order}})
+    html = (await client.get("/")).text
+    assert card_titles(html) == ORDERS[order] and "Pinned" not in html
+
+
+@pytest.mark.parametrize("order", list(ORDERS))
+@pytest.mark.parametrize("pinned", list(IDS))
+async def test_one_pinned_card_comes_first_then_the_pages_order(
+    client, site, paths, deps, order, pinned
+):
+    set_route(paths, IDS[pinned], pinned="2026-12-06T19:00:00Z")
+    reload(deps, paths, {HOST: {"title": "T", "order": order}})
+    html = (await client.get("/")).text
+    assert card_titles(html) == [pinned] + [title for title in ORDERS[order] if title != pinned]
+    assert html.count(PINNED_MARK) == 1
+    # The mark stands in the pinned card, after its title
+    assert f">{pinned}</a>{PINNED_MARK}" in html
+
+
+@pytest.mark.parametrize("order", list(ORDERS))
+async def test_three_pinned_cards_stand_in_pin_order_whatever_the_pages_order(
+    client, site, paths, deps, order
+):
+    set_route(paths, "catalogue-k3f9", pinned="2026-12-06T19:00:02Z")  # pinned last: on top
+    set_route(paths, "docs-d0c5", pinned="2026-12-06T19:00:01Z")
+    set_route(paths, "download-a1b2", pinned="2026-12-06T19:00:00Z")
+    reload(deps, paths, {HOST: {"title": "T", "order": order}})
+    html = (await client.get("/")).text
+    assert card_titles(html) == ["Catálogo 2026.pdf", "Documents", "Download"]
+    assert html.count(PINNED_MARK) == 3
+
+
+async def test_two_pinned_cards_the_one_pinned_last_on_top(client, site, paths, deps):
+    set_route(paths, "download-a1b2", pinned="2026-12-01T08:00:00Z")
+    set_route(paths, "docs-d0c5", pinned="2026-12-05T08:00:00Z")
+    reload(deps, paths)
+    assert card_titles((await client.get("/")).text) == [
+        "Documents",
+        "Download",
+        "Catálogo 2026.pdf",
+    ]
+    # Unpinned and pinned again, the other one is on top
+    set_route(paths, "download-a1b2", pinned="2026-12-06T08:00:00Z")
+    reload(deps, paths)
+    assert card_titles((await client.get("/")).text)[:2] == ["Download", "Documents"]
+
+
+async def test_two_pins_of_the_same_second_follow_each_other_by_title(client, site, paths, deps):
+    for doc_id in ("download-a1b2", "docs-d0c5"):
+        set_route(paths, doc_id, pinned="2026-12-06T19:00:00Z")
+    reload(deps, paths)
+    assert card_titles((await client.get("/")).text)[:2] == ["Documents", "Download"]
+
+
+@pytest.mark.parametrize("change", [{"listed": False}, {"enabled": False}])
+async def test_a_pinned_document_that_is_unlisted_or_switched_off_is_not_on_the_page(
+    client, site, paths, deps, change
+):
+    set_route(paths, "download-a1b2", pinned="2026-12-06T19:00:00Z", **change)
+    reload(deps, paths)
+    html = (await client.get("/")).text
+    assert card_titles(html) == ["Catálogo 2026.pdf", "Documents"] and "Pinned" not in html
+
+
+async def test_another_host_names_pins_never_matter(client, site, paths, deps):
+    write_pages(paths, {HOST: {"title": "A"}, OTHER: {"title": "B"}})
+    set_route(
+        paths, "other-0th3", path="/x", listed=True, title="Other", pinned="2026-12-06T19:00:00Z"
+    )
+    reload(deps, paths)
+    html = (await client.get("/")).text
+    assert card_titles(html) == ORDERS["newest"] and "Pinned" not in html
+    other = (await client.get("/", headers={"Host": OTHER})).text
+    assert card_titles(other) == ["Other"] and other.count(PINNED_MARK) == 1
+
+
+async def test_a_file_made_by_hand_may_pin_more_than_three(client, site, paths, deps):
+    """The limit is the panel's rule: the page shows every pinned card first."""
+    write_document(
+        paths,
+        "fourth-4444",
+        {"host": HOST, "path": "/fourth", "file": "a.pdf", "listed": True, "title": "Fourth"},
+        {"a.pdf": PDF},
+    )
+    for second, doc_id in enumerate(
+        ("fourth-4444", "download-a1b2", "docs-d0c5", "catalogue-k3f9")
+    ):
+        set_route(paths, doc_id, pinned=f"2026-12-06T19:00:0{second}Z")
+    reload(deps, paths)
+    html = (await client.get("/")).text
+    assert card_titles(html) == ["Catálogo 2026.pdf", "Documents", "Download", "Fourth"]
+    assert html.count(PINNED_MARK) == 4
+
+
+async def test_the_mark_is_in_the_pages_language(client, site, paths, deps):
+    set_route(paths, "download-a1b2", pinned="2026-12-06T19:00:00Z")
+    reload(deps, paths, {HOST: {"title": "T", "language": "es"}})
+    html = (await client.get("/")).text
+    assert '<span class="badge">Fijado</span>' in html and "Pinned" not in html
+
+
 async def test_ties_follow_each_other_by_title_then_id(client, site, paths, deps):
     for doc_id, title in (
         ("zz-same-0001", "beta"),

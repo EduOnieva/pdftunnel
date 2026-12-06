@@ -175,6 +175,9 @@ class Document(BaseModel):
     access: bool = Field(False, description="Require a Cloudflare Access login")
     created: datetime | None = None
     updated: datetime | None = None
+    pinned: datetime | None = Field(
+        None, description="Since when it is pinned to the top of the list page"
+    )
 
     @field_validator("host")
     @classmethod
@@ -236,7 +239,7 @@ class Document(BaseModel):
             return None
         return check_https_url(value)
 
-    @field_validator("created", "updated", mode="before")
+    @field_validator("created", "updated", "pinned", mode="before")
     @classmethod
     def utc_time(cls, value: Any) -> datetime | None:
         return _as_utc(value)

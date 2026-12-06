@@ -164,7 +164,12 @@ class TestRouteYaml:
         ]
         text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
         assert "created: '2026-12-03T10:12:00Z'" in text
+        assert "pinned" not in text  # no key: not pinned
         assert Document.model_validate(yaml.safe_load(text)) == document
+        pinned = document.model_copy(update={"pinned": moment})
+        text = yaml.safe_dump(document_data(pinned), sort_keys=False, allow_unicode=True)
+        assert text.endswith("pinned: '2026-12-03T10:12:00Z'\n")  # the last key, like `created`
+        assert Document.model_validate(yaml.safe_load(text)) == pinned
 
     def test_a_folder_document_keeps_its_folder_and_listing(self):
         document = Document(host=HOST, path="/docs/", dir="files", listing=True)

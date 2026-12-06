@@ -72,6 +72,7 @@ def read_settings(
         data["enabled"] = current.enabled
         data["access"] = current.access
         data["created"] = current.created
+        data["pinned"] = current.pinned  # the pin has its own buttons too
     try:
         Document.model_validate({k: v for k, v in data.items() if v is not None})
     except ValidationError as exc:

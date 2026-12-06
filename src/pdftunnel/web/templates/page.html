@@ -58,7 +58,7 @@
     <ul class="cards">
       {% for card in cards %}
       <li class="card">
-        <h2><a class="open" href="{{ card.href }}">{{ card.title }}</a>{% if card.access %}<span class="badge">{{ words['page.login'] }}</span>{% endif %}</h2>
+        <h2><a class="open" href="{{ card.href }}">{{ card.title }}</a>{% if card.pinned %}<span class="badge">{{ words['page.pinned'] }}</span>{% endif %}{% if card.access %}<span class="badge">{{ words['page.login'] }}</span>{% endif %}</h2>
         {% if card.description %}
         <p>{{ card.description }}</p>
         {% endif %}

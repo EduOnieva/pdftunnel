@@ -581,6 +581,205 @@ class TestSwitches:
         assert not (paths.routes_dir / "broken-b4d1").exists()
 
 
+class TestPins:
+    """Pinned cards: at most three per list page, set and taken away with two buttons."""
+
+    @pytest.fixture
+    def page(self, deps, paths):
+        """A list page for docs.example.com. On it: Catálogo, Download and the folder."""
+        paths.site_dir.mkdir()
+        paths.pages_file.write_text(f"{HOST}:\n  title: Guides\n")
+        deps.source.reconfigure()
+
+    def fourth(self, deps, paths, **more: Any) -> str:
+        folder = paths.routes_dir / "fourth-4444"
+        folder.mkdir()
+        (folder / "a.pdf").write_bytes(PDF)
+        data = {"host": HOST, "path": "/fourth", "file": "a.pdf", "title": "Fourth", "listed": True}
+        (folder / "route.yaml").write_text(yaml.safe_dump({**data, **more}))
+        deps.source.reconfigure()
+        return "fourth-4444"
+
+    async def pin(self, signed, deps, doc_id: str, what: str = "pin") -> httpx.Response:
+        response: httpx.Response = await signed.post(
+            f"/d/{doc_id}/{what}", data={"csrf": csrf_of(deps, signed)}
+        )
+        return response
+
+    def text_of(self, paths, doc_id: str) -> str:
+        return str((paths.routes_dir / doc_id / "route.yaml").read_text())
+
+    async def test_pin_and_unpin(self, signed, deps, paths, page):
+        before = datetime.now(UTC) - timedelta(seconds=2)
+        html = (await signed.get("/d/download-a1b2")).text
+        assert 'action="/d/download-a1b2/pin"' in html and "/unpin" not in html
+        assert ">Fijar</button>" in html
+
+        pinned = await self.pin(signed, deps, "download-a1b2")
+        assert pinned.status_code == 303
+        assert pinned.headers["location"] == "/d/download-a1b2?m=pinned"
+        document = document_of(paths, "download-a1b2")
+        assert document.pinned is not None and document.pinned >= before
+        assert document.updated == document.pinned and document.listed and document.enabled
+        # Written like `created`: a UTC time with seconds, in quotes
+        assert re.search(
+            r"pinned: '\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ'\n", self.text_of(paths, "download-a1b2")
+        )
+
+        html = (await signed.get(pinned.headers["location"])).text
+        assert "Fijado: ahora es el primero de la página de lista." in html
+        assert 'action="/d/download-a1b2/unpin"' in html and ">Desfijar</button>" in html
+        assert 'action="/d/download-a1b2/pin"' not in html
+        assert '<span class="mark">Fijado</span>' in html
+        listed = (await signed.get("/")).text
+        assert listed.count('<span class="mark">Fijado</span>') == 1  # the small mark in the list
+
+        unpinned = await self.pin(signed, deps, "download-a1b2", "unpin")
+        assert unpinned.headers["location"] == "/d/download-a1b2?m=unpinned"
+        assert document_of(paths, "download-a1b2").pinned is None
+        assert "pinned" not in self.text_of(paths, "download-a1b2")  # the key is removed
+        assert "Fijado" not in (await signed.get("/")).text
+        assert actions(paths) == [("pin", "download-a1b2"), ("unpin", "download-a1b2")]
+
+    async def test_the_fourth_pin_is_refused_with_the_three_titles(self, signed, deps, paths, page):
+        fourth = self.fourth(deps, paths)
+        for doc_id in ("catalogue-k3f9", "download-a1b2", "docs-d0c5"):
+            assert (await self.pin(signed, deps, doc_id)).status_code == 303
+        refused = await self.pin(signed, deps, fourth)
+        assert refused.status_code == 409
+        assert "Se pueden fijar 3 documentos como máximo." in refused.text
+        # The three, by the names the panel shows, the one pinned last first
+        # The three, by the names the panel shows, in the order of the page: pinned within one
+        # second here, so by title
+        assert "Fijados ahora: catalogue.pdf, Catálogo 2026.pdf, Documents." in refused.text
+        assert document_of(paths, fourth).pinned is None
+        # Nothing is unpinned by itself
+        for doc_id in ("catalogue-k3f9", "download-a1b2", "docs-d0c5"):
+            assert document_of(paths, doc_id).pinned is not None
+        assert [action for action, _ in actions(paths)] == ["pin", "pin", "pin"]
+        # One goes, and the fourth can be pinned
+        await self.pin(signed, deps, "docs-d0c5", "unpin")
+        assert (await self.pin(signed, deps, fourth)).status_code == 303
+        assert document_of(paths, fourth).pinned is not None
+
+    async def test_the_button_is_only_where_the_document_is_on_a_list_page(
+        self, signed, deps, paths
+    ):
+        # No list page yet: no button anywhere, and a pin sent anyway is refused
+        assert "/pin" not in (await signed.get("/d/download-a1b2")).text
+        refused = await self.pin(signed, deps, "download-a1b2")
+        assert refused.status_code == 409 and "Solo se puede fijar un documento" in refused.text
+        assert document_of(paths, "download-a1b2").pinned is None and actions(paths) == []
+
+        paths.site_dir.mkdir()
+        paths.pages_file.write_text(f"{HOST}:\n  title: Guides\n")
+        deps.source.reconfigure()
+        shown = {
+            "download-a1b2": True,  # listed, switched on, its host name has a page
+            "docs-d0c5": True,  # a folder document too
+            "secret-x9y8": False,  # not listed
+            "off-0ff1": False,  # switched off
+            "other-0th3": False,  # its host name has no list page
+        }
+        for doc_id, there in shown.items():
+            html = (await signed.get(f"/d/{doc_id}")).text
+            assert (f'action="/d/{doc_id}/pin"' in html) is there, doc_id
+        for doc_id in ("secret-x9y8", "off-0ff1", "other-0th3"):
+            assert (await self.pin(signed, deps, doc_id)).status_code == 409
+            assert document_of(paths, doc_id).pinned is None
+
+    async def test_a_broken_document_and_a_hostile_id_have_no_pin(self, signed, deps, paths, page):
+        (paths.routes_dir / "broken-b4d1").mkdir()
+        (paths.routes_dir / "broken-b4d1" / "route.yaml").write_text("host: [")
+        deps.source.reconfigure()
+        assert "/pin" not in (await signed.get("/d/broken-b4d1")).text
+        for doc_id in ("broken-b4d1", "nothing-0000", "..%2F..%2Fx"):
+            for what in ("pin", "unpin"):
+                assert (await self.pin(signed, deps, doc_id, what)).status_code == 404
+        # Without the hidden field it is a forged request, as for every other button
+        assert (await signed.post("/d/download-a1b2/pin")).status_code == 403
+        assert document_of(paths, "download-a1b2").pinned is None
+
+    async def test_a_pin_off_the_page_stays_in_the_file_and_does_not_count(
+        self, signed, deps, paths, page
+    ):
+        fourth = self.fourth(deps, paths)
+        for doc_id in ("catalogue-k3f9", "download-a1b2", "docs-d0c5"):
+            await self.pin(signed, deps, doc_id)
+        await signed.post("/d/download-a1b2/disable", data={"csrf": csrf_of(deps, signed)})
+        # Switched off: the pin stays in the file, shows nowhere in the list, and is not one
+        # of the three any more
+        assert document_of(paths, "download-a1b2").pinned is not None
+        assert (await signed.get("/")).text.count('<span class="mark">Fijado</span>') == 2
+        assert (await self.pin(signed, deps, fourth)).status_code == 303
+        # It can still be taken away from there
+        html = (await signed.get("/d/download-a1b2")).text
+        assert 'action="/d/download-a1b2/unpin"' in html
+        assert 'action="/d/download-a1b2/pin"' not in html
+        # Switched on again, its pin shows again: a fourth one, which the page shows too
+        await signed.post("/d/download-a1b2/enable", data={"csrf": csrf_of(deps, signed)})
+        assert (await signed.get("/")).text.count('<span class="mark">Fijado</span>') == 4
+        await self.pin(signed, deps, "download-a1b2", "unpin")
+        assert document_of(paths, "download-a1b2").pinned is None
+
+    async def test_another_host_names_pins_do_not_count(self, signed, deps, paths):
+        paths.site_dir.mkdir()
+        paths.pages_file.write_text(f"{HOST}:\n  title: Guides\n{OTHER}:\n  title: Other\n")
+        (paths.routes_dir / "other-0th3" / "route.yaml").write_text(
+            f"host: {OTHER}\npath: /\nfile: x.pdf\nlisted: true\npinned: '2026-12-01T10:00:00Z'\n"
+        )
+        deps.source.reconfigure()
+        for doc_id in ("catalogue-k3f9", "download-a1b2", "docs-d0c5"):
+            assert (await self.pin(signed, deps, doc_id)).status_code == 303
+
+    async def test_a_second_pin_and_an_unpin_of_nothing_change_nothing(
+        self, signed, deps, paths, page
+    ):
+        await self.pin(signed, deps, "download-a1b2")
+        text = self.text_of(paths, "download-a1b2")
+        again = await self.pin(signed, deps, "download-a1b2")
+        assert again.status_code == 303 and self.text_of(paths, "download-a1b2") == text
+        nothing = await self.pin(signed, deps, "catalogue-k3f9", "unpin")
+        assert nothing.status_code == 303
+        assert "updated" not in self.text_of(paths, "catalogue-k3f9")  # the file was not written
+        assert actions(paths) == [("pin", "download-a1b2")]
+
+    async def test_saving_the_settings_keeps_the_pin(self, signed, deps, paths, page):
+        await self.pin(signed, deps, "download-a1b2")
+        pinned = document_of(paths, "download-a1b2").pinned
+        form = {
+            "csrf": csrf_of(deps, signed),
+            "title": "Download",
+            "host": HOST,
+            "address": "/download",
+            "filename": "",
+            "disposition": "attachment",
+            "description": "New words.",
+            "video": "",
+            "listed": "1",
+        }
+        assert (await signed.post("/d/download-a1b2", data=form)).status_code == 303
+        document = document_of(paths, "download-a1b2")
+        assert document.description == "New words." and document.pinned == pinned
+
+    async def test_the_words_in_english(self, signed, deps, paths, page):
+        """The panel opens in Spanish; the tests above read its Spanish words."""
+        html = (await signed.get("/d/download-a1b2?lang=en")).text
+        assert ">Pin to the top</button>" in html
+        await self.pin(signed, deps, "download-a1b2")
+        html = (await signed.get("/d/download-a1b2?m=pinned&lang=en")).text
+        assert ">Unpin</button>" in html and '<span class="mark">Pinned</span>' in html
+        assert "Pinned: it is now the first one on the list page." in html
+        await self.pin(signed, deps, "catalogue-k3f9")
+        await self.pin(signed, deps, "docs-d0c5")
+        self.fourth(deps, paths)
+        await signed.get("/?lang=en")  # the choice is kept in a cookie
+        refused = await self.pin(signed, deps, "fourth-4444")
+        assert refused.status_code == 409
+        if "At most 3" in refused.text:  # the cookie travelled with this client
+            assert "Pinned now:" in refused.text and "Unpin one first." in refused.text
+
+
 class TestTrash:
     async def delete(self, signed, deps, doc_id: str) -> httpx.Response:
         token = {"csrf": csrf_of(deps, signed)}

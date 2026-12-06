@@ -97,7 +97,8 @@ def listing_page(deps: WebDeps, document: Document, directory: Path) -> HTMLResp
 
 
 def card_entries(documents: Documents, routes: RouteTable, host: str, page: Page) -> list[Entry]:
-    """The documents on a host name's list page, in the page's order."""
+    """The documents on a host name's list page: the pinned ones, the one pinned last on top,
+    then the others in the page's order."""
     shown: list[Entry] = []
     for entry in documents.served:
         document = entry.document
@@ -119,11 +120,19 @@ def card_entries(documents: Documents, routes: RouteTable, host: str, page: Page
         return created.timestamp() if created else float("-inf")  # none: the oldest
 
     shown.sort(key=by_title)  # also how documents that tie follow each other
+    pinned = [entry for entry in shown if entry.document and entry.document.pinned]
+    others = [entry for entry in shown if not (entry.document and entry.document.pinned)]
     if page.order is Order.NEWEST:
-        shown.sort(key=by_time, reverse=True)
+        others.sort(key=by_time, reverse=True)
     elif page.order is Order.OLDEST:
-        shown.sort(key=by_time)
-    return shown
+        others.sort(key=by_time)
+
+    def pin_time(entry: Entry) -> float:
+        moment = entry.document.pinned if entry.document else None
+        return moment.timestamp() if moment else 0.0
+
+    pinned.sort(key=pin_time, reverse=True)  # two pins of one second stay in title order
+    return pinned + others
 
 
 def _cards(deps: WebDeps, host: str, page: Page) -> list[dict[str, Any]]:
@@ -135,6 +144,7 @@ def _cards(deps: WebDeps, host: str, page: Page) -> list[dict[str, Any]]:
             "description": entry.document.description,
             "video": entry.document.video,
             "access": entry.document.access,
+            "pinned": entry.document.pinned is not None,
         }
         for entry in shown
         if entry.document is not None

@@ -3,7 +3,7 @@ Server-rendered, made for a phone first, and every one of them works without the
 What changes something is in `changes.py`."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -131,6 +131,36 @@ def host_choices(deps: PanelDeps) -> list[dict[str, Any]]:
     return choices
 
 
+def on_list_page(deps: PanelDeps, entry: Entry) -> bool:
+    """Whether the document has a place on a list page: listed, switched on, not broken, and
+    its host name has a page. Only such a document can be pinned, and only its pin counts."""
+    document = entry.document
+    return (
+        document is not None
+        and not entry.broken
+        and document.listed
+        and document.enabled
+        and deps.source.page(document.host) is not None
+    )
+
+
+def pinned_on_page(deps: PanelDeps, entries: Iterable[Entry], host: str) -> list[Entry]:
+    """The pinned documents of a host name's list page, as the page shows them: the one pinned
+    last first."""
+    pinned = [
+        (entry.document.pinned, entry.document.label.casefold(), entry)
+        for entry in entries
+        if entry.document is not None
+        and entry.document.host == host
+        and entry.document.pinned is not None
+        and on_list_page(deps, entry)
+    ]
+    # As on the page: two pins of one second follow each other by title, then by id
+    pinned.sort(key=lambda item: (item[1], item[2].id))
+    pinned.sort(key=lambda item: item[0], reverse=True)
+    return [entry for _, _, entry in pinned]
+
+
 def upload_limit(deps: PanelDeps, texts: dict[str, str]) -> dict[str, Any]:
     megabytes = deps.source.config.panel.upload_max_mb
     return {
@@ -183,6 +213,9 @@ def document_page(
         editable=editable,
         switchable=whole,
         enabled=document is not None and document.enabled,
+        # A pin can always be taken away; it can be set only where it would show
+        pinned=whole and document is not None and document.pinned is not None,
+        pinnable=whole and on_list_page(deps, entry),
         values=values or {},
         errors=errors or {},
         problem=problem,
@@ -267,6 +300,8 @@ def _row(entry: Entry, deps: PanelDeps, counts: dict[str, int]) -> dict[str, Any
             marks.append("panel.access")
         if not there:
             marks.append("panel.file_missing")
+        if document.pinned is not None and on_list_page(deps, entry):
+            marks.append("panel.pinned")
     return {
         "id": entry.id,
         "label": document.label if document is not None else entry.id,

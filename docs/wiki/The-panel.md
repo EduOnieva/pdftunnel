@@ -70,7 +70,7 @@ does the same.
 |---|---|
 | Documents | Every document, grouped by host name: title, link, on or off, on the list page or not, size, date, opens |
 | New document | Upload a PDF and choose its settings |
-| One document | Its link with a copy button, its settings, a new file, a new secret address, on / off, delete |
+| One document | Its link with a copy button, its settings, a new file, a new secret address, on / off, pin to the top of the list page, delete |
 | Trash | What was deleted or replaced, with the day each entry is removed for good |
 | Log | The last 200 things that were done, newest first |
 
@@ -96,6 +96,7 @@ The settings of a document:
 - The number of **opens** is the number of requests for the whole file that reached pdftunnel.
   With Cloudflare's cache on, repeated views within `cache.max_age` are answered by Cloudflare
   and are not counted.
+- Up to three documents per list page can be pinned to its top ([[The list page]]).
 - The panel opens in `panel.language`; a link in the footer switches between Spanish and
   English.
 
@@ -136,7 +137,7 @@ default; with 0 nothing is kept).
 ```
 
 `action` is one of `login`, `login_failed`, `logout`, `create`, `update`, `replace`, `enable`,
-`disable`, `delete`, `restore`, `purge`. `detail` says which settings changed; it never holds a
+`disable`, `delete`, `restore`, `purge`, `pin`, `unpin`. `detail` says which settings changed; it never holds a
 password or a cookie. When the file passes 1 MiB it is renamed to `actions.log.1`, and one old
 file is kept.
 

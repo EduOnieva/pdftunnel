@@ -117,6 +117,10 @@ def test_folder_without_route_yaml_is_broken(paths):
         (GOOD + "title: " + "[" * 3000 + "]" * 3000 + "\n", "route.yaml: not valid YAML:"),
         (GOOD + 'title: "x\\uD800"\n', "route.yaml: not valid YAML: a text holds half a"),
         (GOOD + 'path: "/a\\uDCFF"\n', "route.yaml: not valid YAML: a text holds half a"),
+        # A pin is a time, like `created`
+        (GOOD + "pinned: yes\n", "pinned: must be a time such as"),
+        (GOOD + "pinned: soon\n", "pinned: must be a time such as"),
+        (GOOD + "pinned: 3\n", "pinned: must be a time such as"),
         # It loads, and then cannot be brought to UTC
         (GOOD + "created: 0001-01-01T00:00:00+23:00\n", "created: is outside the calendar"),
         (GOOD + 'updated: "9999-12-31T23:59:59-23:00"\n', "updated: is outside the calendar"),

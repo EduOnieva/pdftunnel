@@ -13,6 +13,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         "page.empty": "Nothing published yet.",
         "page.links": "Links",
         "page.login": "login",
+        "page.pinned": "Pinned",
         "panel.title": "pdftunnel panel",
         "panel.nav.documents": "Documents",
         "panel.nav.log": "Log",
@@ -35,6 +36,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.by_hand": "Made by hand",
         "panel.access": "Needs a Cloudflare login",
         "panel.file_missing": "The file is missing",
+        "panel.pinned": "Pinned",
         "panel.opens": "Opens",
         "panel.opens.meaning": (
             "Requests for the whole file that reached pdftunnel. With Cloudflare's cache on, "
@@ -91,6 +93,8 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.secret.submit": "New secret address",
         "panel.enable.submit": "Switch on",
         "panel.disable.submit": "Switch off",
+        "panel.pin.submit": "Pin to the top",
+        "panel.unpin.submit": "Unpin",
         "panel.delete.submit": "Move to the trash",
         "panel.trash.none": "The trash is empty.",
         "panel.trash.kind.document": "Document",
@@ -109,6 +113,8 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.done.secret": "The document has a new address. The old one no longer works.",
         "panel.done.enabled": "Switched on.",
         "panel.done.disabled": 'Switched off: its address answers "not found".',
+        "panel.done.pinned": "Pinned: it is now the first one on the list page.",
+        "panel.done.unpinned": "No longer pinned.",
         "panel.done.deleted": "Moved to the trash.",
         "panel.done.restored": "Brought back.",
         "panel.done.restored_off": (
@@ -137,6 +143,13 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.video": "An address that starts with https://, up to 500 characters.",
         "panel.error.id_taken": "A document with this id is already there.",
         "panel.error.no_document": "Its document is not there: bring the document back first.",
+        "panel.error.pin_limit": (
+            "At most {limit} documents can be pinned. Pinned now: {titles}. Unpin one first."
+        ),
+        "panel.error.pin_off_page": (
+            "Only a document that is on a list page can be pinned: switched on, with the tick "
+            '"On the list page", under a public name that has a list page.'
+        ),
     },
     Language.ES: {
         "listing.empty": "Esta carpeta está vacía.",
@@ -144,6 +157,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         "page.empty": "Aún no hay nada publicado.",
         "page.links": "Enlaces",
         "page.login": "acceso",
+        "page.pinned": "Fijado",
         "panel.title": "Panel de pdftunnel",
         "panel.nav.documents": "Documentos",
         "panel.nav.log": "Registro",
@@ -170,6 +184,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.by_hand": "Hecho a mano",
         "panel.access": "Requiere acceso de Cloudflare",
         "panel.file_missing": "Falta el archivo",
+        "panel.pinned": "Fijado",
         "panel.opens": "Aperturas",
         "panel.opens.meaning": (
             "Peticiones del archivo completo que llegaron a pdftunnel. Con la caché de "
@@ -226,6 +241,8 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.secret.submit": "Nueva dirección secreta",
         "panel.enable.submit": "Activar",
         "panel.disable.submit": "Desactivar",
+        "panel.pin.submit": "Fijar",
+        "panel.unpin.submit": "Desfijar",
         "panel.delete.submit": "Mover a la papelera",
         "panel.trash.none": "La papelera está vacía.",
         "panel.trash.kind.document": "Documento",
@@ -244,6 +261,8 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.done.secret": "El documento tiene una dirección nueva. La anterior ya no funciona.",
         "panel.done.enabled": "Activado.",
         "panel.done.disabled": "Desactivado: su dirección responde «no encontrado».",
+        "panel.done.pinned": "Fijado: ahora es el primero de la página de lista.",
+        "panel.done.unpinned": "Ya no está fijado.",
         "panel.done.deleted": "Movido a la papelera.",
         "panel.done.restored": "Recuperado.",
         "panel.done.restored_off": (
@@ -272,6 +291,14 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.video": "Una dirección que empiece por https://, hasta 500 caracteres.",
         "panel.error.id_taken": "Ya hay un documento con este identificador.",
         "panel.error.no_document": "Su documento no está: recupera primero el documento.",
+        "panel.error.pin_limit": (
+            "Se pueden fijar {limit} documentos como máximo. Fijados ahora: {titles}. "
+            "Desfija uno primero."
+        ),
+        "panel.error.pin_off_page": (
+            "Solo se puede fijar un documento que está en una página de lista: activado, con "
+            "la marca «En la página de lista», en un nombre público que tiene página de lista."
+        ),
     },
 }
 

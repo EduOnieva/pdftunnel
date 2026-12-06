@@ -243,6 +243,16 @@ class TestDocument:
             with pytest.raises(ValidationError, match="must be a time"):
                 doc(created=bad)
 
+    def test_a_pin_is_a_time_like_created(self):
+        expected = datetime(2026, 12, 6, 19, 0, tzinfo=UTC)
+        assert doc().pinned is None  # no key: not pinned
+        assert doc(pinned="2026-12-06T19:00:00Z").pinned == expected
+        assert doc(pinned="2026-12-06T20:00:00+01:00").pinned == expected
+        assert doc(pinned=date(2026, 12, 6)).pinned == datetime(2026, 12, 6, tzinfo=UTC)
+        for bad in ("soon", True, 3, "2026-02-30"):
+            with pytest.raises(ValidationError, match="must be a time"):
+                doc(pinned=bad)
+
     def test_a_day_alone_is_that_day_at_midnight_utc(self):
         """With or without quotes: YAML gives a date for the first and a text for the second."""
         midnight = datetime(2026, 12, 3, tzinfo=UTC)

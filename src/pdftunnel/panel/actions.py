@@ -27,6 +27,8 @@ ACTIONS = (
     "delete",
     "restore",
     "purge",
+    "pin",
+    "unpin",
 )
 
 

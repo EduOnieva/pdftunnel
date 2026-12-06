@@ -20,7 +20,8 @@ Cloudflare, and Cloudflare serves the visitors, with HTTPS and its cache in fron
   one. A tunnel entry at Cloudflare is made once per host name; a new document needs nothing
   there.
 - **A list page per host name.** A page at `/` that shows the documents you tick as cards,
-  with your title, colours and links. No JavaScript, nothing loaded from another site.
+  with your title, colours and links, and up to three of them pinned on top. No JavaScript,
+  nothing loaded from another site.
 - **Secret links.** An address nobody can guess shares a document with whoever has the link,
   no login. Documents that are not on a list page ask search engines to stay away.
 - **The right headers.** PDFs open in the browser under the name you choose, accents

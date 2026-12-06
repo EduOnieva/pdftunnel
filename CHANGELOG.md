@@ -77,6 +77,9 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   (`scrypt:n=65536,r=8,p=1:<salt>:<hash>`, one word): it asks twice at a silent prompt, or
   reads one line from a pipe. Give it to the panel through `FILE__PANEL_PASSWORD_HASH`.
 - `check-config` says what `admin` would refuse to start with.
+- Pinned cards: in the panel a document that is on a list page can be pinned to its top, up to
+  three per page. Pinned cards come first, the one pinned last on top, with a small "Pinned"
+  mark; the others follow in the page's order. The pin is the key `pinned` in `route.yaml`.
 - The wiki has four new pages: the panel, the list page, behind a reverse proxy, and upgrading
   from 1.x.
 

@@ -26,6 +26,8 @@ from pdftunnel.panel.pages import (
     document_page,
     host_choices,
     not_found,
+    on_list_page,
+    pinned_on_page,
     render,
     trash_rows,
     upload_limit,
@@ -39,6 +41,9 @@ from pdftunnel.web.middleware import client_ip
 log = logging.getLogger(__name__)
 
 MEBIBYTE = 1024 * 1024
+# How many documents a list page may have pinned. A rule of the panel only: a hand-made file
+# may pin more, and the page shows them all first
+MAX_PINNED = 3
 UPLOAD_PATH = re.compile(r"/new|/d/[^/]+/file")
 
 
@@ -422,6 +427,52 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
     @app.post("/d/{raw_id}/disable", include_in_schema=False)
     async def disable(request: Request, raw_id: str) -> Response:
         return await switch(request, raw_id, on=False)
+
+    @app.post("/d/{raw_id}/pin", include_in_schema=False)
+    async def pin(request: Request, raw_id: str) -> Response:
+        texts = words_of(request, deps)
+        try:
+            async with deps.changes:
+                doc_id, before = whole(raw_id)
+                if before.pinned is not None:
+                    return _to(f"/d/{doc_id}")  # a second tap changes nothing
+                documents = _fresh(deps)
+                entry = documents.get(doc_id)
+                if entry is None or not on_list_page(deps, entry):
+                    # Its button is not shown there; a page opened earlier can still send it
+                    return shown(
+                        request, doc_id, status=409, problem=texts["panel.error.pin_off_page"]
+                    )
+                others = pinned_on_page(deps, documents.entries, before.host)
+                if len(others) >= MAX_PINNED:
+                    # Nothing is unpinned by itself: the owner chooses which one goes
+                    text = texts["panel.error.pin_limit"].format(
+                        limit=MAX_PINNED, titles=", ".join(_label(other) for other in others)
+                    )
+                    return shown(request, doc_id, status=409, problem=text)
+                now = _now()
+                after = before.model_copy(update={"pinned": now, "updated": now})
+                await asyncio.to_thread(writer.save, doc_id, after)
+                deps.refresh()
+        except _Refused as refused:
+            return refused.response
+        deps.actions.record("pin", address_of(request), doc_id)
+        return _to(f"/d/{doc_id}", "pinned")
+
+    @app.post("/d/{raw_id}/unpin", include_in_schema=False)
+    async def unpin(request: Request, raw_id: str) -> Response:
+        try:
+            async with deps.changes:
+                doc_id, before = whole(raw_id)
+                if before.pinned is None:
+                    return _to(f"/d/{doc_id}")
+                after = before.model_copy(update={"pinned": None, "updated": _now()})
+                await asyncio.to_thread(writer.save, doc_id, after)
+                deps.refresh()
+        except _Refused as refused:
+            return refused.response
+        deps.actions.record("unpin", address_of(request), doc_id)
+        return _to(f"/d/{doc_id}", "unpinned")
 
     @app.post("/d/{raw_id}/delete", include_in_schema=False)
     async def delete(request: Request, raw_id: str) -> Response:

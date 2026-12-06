@@ -120,6 +120,7 @@ enabled: true
 access: false
 created: "2026-12-03T10:12:00Z"
 updated: "2026-12-03T10:12:00Z"
+pinned: "2026-12-06T19:00:00Z"
 ```
 
 | Key | Required | Detail |
@@ -138,6 +139,7 @@ updated: "2026-12-03T10:12:00Z"
 | `enabled` | | `false`: "not found"; nothing is deleted. Default `true` |
 | `access` | | `true`: served only with a valid Cloudflare Access token, and sent with `Cache-Control: private, no-store`. Needs the `access:` settings. By hand only |
 | `created`, `updated` | | Written by the panel. A time with or without quotes; a day alone is that day at 00:00 UTC. A hand-made file needs none |
+| `pinned` | | The time at which the document was pinned to the top of its list page; written by the panel's button "Pin to the top". No key: not pinned. Pinned cards come first, the one pinned last on top. The panel allows three per list page; a hand-made file may pin more |
 
 Notes:
 

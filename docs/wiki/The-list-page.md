@@ -103,6 +103,21 @@ count.
 
 A document made by hand without `created` counts as the oldest.
 
+## Pinned cards
+
+Up to three documents can be **pinned to the top**, as on a social network: the pinned cards
+come first, the one pinned last on top, and each carries a small "Pinned" mark. All the other
+cards follow in the page's `order`.
+
+- In the panel, a document's page has the button "Pin to the top", and "Unpin" once it is
+  pinned. The button is there for a document that is on a list page.
+- A fourth pin is refused with a line that names the three. Nothing is unpinned by itself:
+  you choose which one goes.
+- To move a pinned card to the very top, unpin it and pin it again.
+- A pinned document that is switched off or taken off the list keeps its pin, without showing
+  it and without counting as one of the three. Back on the page, it is pinned again.
+- By hand it is the key `pinned` in `route.yaml`, with a time ([[Configuration]]).
+
 ## The tick in the panel
 
 "On the list page" in the panel is the document's `listed` value.
