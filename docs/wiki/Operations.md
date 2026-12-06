@@ -80,12 +80,19 @@ Measured on the 2.0 image on one machine; take the numbers as a size, not as a p
 | At rest | about 43 MiB | about 43 MiB |
 | Highest at start | about 85 MiB | about 85 MiB |
 | A sign-in | | about 110 MiB, for a moment |
-| An upload of 100 MB | | about 44 MiB of its own; the upload itself is never held in memory |
+| An upload of 100 MB | | about 46 MiB of its own, with a short rise to 86; the upload itself is never held in memory |
 | 200 downloads of a 10 MB file at once, with 500 list pages | 120 MiB, no request failed | |
 
 The compose file limits the public container to 512 MiB and the panel to 256 MiB. Docker also
-counts the file cache against a container, so `docker stats` shows more during a large upload
-(about 150 MiB for 100 MB); that part is given back when memory is needed.
+counts the file cache against a container, so `docker stats` shows more after a large upload:
+about 165 MiB after one of 100 MB, and the limit itself after a few. That part is given back
+when memory is needed: six uploads of 100 MB in a row under the 256 MiB limit all finished,
+and a sign-in after them worked.
+
+**`routes/` belongs on a disk.** On a memory file system (tmpfs) the uploaded files are
+themselves memory: they are counted against the panel's limit and cannot be given back, and
+without swap the third upload of 100 MB gets the container killed. `/tmp` is the only memory
+file system the compose file gives the containers, and nothing of an upload is written there.
 
 ## The tunnel
 
