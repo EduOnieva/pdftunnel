@@ -11,12 +11,22 @@ WORK="$(mktemp -d)"
 trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$WORK" 2>/dev/null || true' EXIT
 
 HOST=docs.example.com
+LIST=list.example.org    # has a list page
+BARE=bare.example.net    # has neither a list page nor a document at /
 CONFIG="$WORK/config"
-mkdir -p "$CONFIG/routes" "$CONFIG/state"
+mkdir -p "$CONFIG/routes" "$CONFIG/state" "$CONFIG/site"
 cat > "$CONFIG/config.yaml" <<YAML
 hosts:
   - $HOST
+  - $LIST
+  - $BARE
 YAML
+cat > "$CONFIG/site/pages.yaml" <<YAML
+$LIST:
+  title: Smoke guides
+  logo: logo.png
+YAML
+printf '\x89PNG\r\n\x1a\n' > "$CONFIG/site/logo.png"
 document() {  # id, then the lines of its route.yaml
   local id="$1"; shift
   mkdir -p "$CONFIG/routes/$id"
@@ -32,12 +42,16 @@ document secret-x9y8 "host: $HOST" "path: /secret-k7f3q9x2" "file: s.pdf"
 printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/secret-x9y8/s.pdf"
 document off-0ff1 "host: $HOST" "path: /off" "file: o.pdf" "listed: true" "enabled: false"
 printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/off-0ff1/o.pdf"
+document listed-l1s7 "host: $LIST" "path: /listed-guide" "file: l.pdf" "title: The listed guide" "listed: true"
+printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/listed-l1s7/l.pdf"
+document hidden-h1d3 "host: $LIST" "path: /hidden-guide" "file: h.pdf" "title: The hidden guide"
+printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/hidden-h1d3/h.pdf"
 chmod -R a+rwX "$CONFIG"
 # Every run as the caller's own user, the way the compose file's `user:` override does, so
 # what the container writes (state/) is owned by the caller and can be cleaned up
 AS_ME="--user $(id -u):$(id -g)"
 # The public container's mounts: it reads the settings and the documents, and writes its state
-MOUNTS="-v $CONFIG/config.yaml:/config/config.yaml:ro -v $CONFIG/routes:/config/routes:ro -v $CONFIG/state:/config/state"
+MOUNTS="-v $CONFIG/config.yaml:/config/config.yaml:ro -v $CONFIG/site:/config/site:ro -v $CONFIG/routes:/config/routes:ro -v $CONFIG/state:/config/state"
 
 echo "== --version, check-config, token"
 docker run --rm $AS_ME "$IMAGE" --version
@@ -87,6 +101,18 @@ not_found="$(get -D - -o /dev/null "$BASE/nope")"
 grep -qi '^cache-control: no-store' <<<"$not_found" || fail "no Cache-Control on not found"
 status="$(get -o /dev/null -w '%{http_code}' -X POST "$BASE/")"
 [ "$status" = 405 ] || fail "POST returned $status"
+
+echo "== list pages and the pictures of site/"
+PAGE="$(curl -s -H "Host: $LIST" "$BASE/")"
+grep -q '<h1>Smoke guides</h1>' <<<"$PAGE" || fail "no list page under $LIST: $PAGE"
+grep -q 'The listed guide' <<<"$PAGE" || fail "the listed document is not on the page"
+grep -q 'The hidden guide' <<<"$PAGE" && fail "an unlisted document is on the page"
+grep -q 'src="/_pdftunnel/site/logo.png"' <<<"$PAGE" || fail "the logo is not on the page"
+status="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $BARE" "$BASE/")"
+[ "$status" = 404 ] || fail "a host name without a block answered / with $status"
+[ "$(code /_pdftunnel/site/logo.png)" = 200 ] || fail "a picture of site/ is not served"
+[ "$(code /_pdftunnel/site/pages.yaml)" = 404 ] || fail "pages.yaml is served"
+docker logs "$NAME" 2>&1 | grep -q 'List pages: 1 working, 0 broken' || fail "no List pages line"
 
 echo "== listing, health, status"
 get "$BASE/docs/" | grep -q 'href="/docs/a.txt"' || fail "listing"

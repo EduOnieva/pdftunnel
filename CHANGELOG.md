@@ -12,7 +12,7 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
 - Documents belong to a host name. `config.yaml` lists the public host names under `hosts:`;
   a request under any other name, or for an address no switched-on document has, is "not
   found".
-- The index page at `/` is gone; a list page per host name takes its place in a later step.
+- The index page at `/` is gone; a list page per host name takes its place.
 - `listed` now defaults to `false`, and means "on the list page and open to search engines".
   An unlisted document's answers carry `X-Robots-Tag: noindex`; the pages no longer carry a
   robots line.
@@ -29,13 +29,24 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
 - A broken document (no `route.yaml`, a rule broken, a host name not in `hosts:`, `access: true`
   without the `access:` settings, an address another switched-on document already has) is
   reported once and left out; every other document keeps working.
+- A list page per host name, at `/` when no document lives there: a title, a line of text,
+  links to the owner's social networks, and one card per listed document. Its texts, colours
+  (light, dark or following the device) and links come from `site/pages.yaml`; its pictures
+  (a logo, the links' icons, a preview picture) are files the owner puts into `site/`, served
+  at `/_pdftunnel/site/<name>`. No JavaScript, nothing loaded from another site, and it looks
+  right on old phones. `pdftunnel print-example-pages` prints a commented example.
+- A broken `site/pages.yaml` never stops the documents: a broken block is reported and only its
+  own page is missing (or keeps its last good version while running).
+- `check-config` lists the list pages with their cards, their problems, a named picture that is
+  missing, and colour pairs whose contrast is low.
 - `pdftunnel list`: the documents as a table, with their state and opens.
 - `site.language` (`en` or `es`) for the folder listings, and the `panel:` settings that the
   panel will read.
 
 ### Changed
-- A changed `config.yaml` is read once two checks in a row see the same file, so a tool that
-  replaces the file in steps is never read half-way. An edit arrives in 2 to 4 seconds.
+- A changed `config.yaml` or `site/pages.yaml` is read once two checks in a row see the same
+  file, so a tool that replaces the file in steps is never read half-way. An edit arrives in 2
+  to 4 seconds.
 - Every answer carries `Cache-Control`: "not found", `405`, `416` and errors `no-store`, the
   stylesheets `no-cache` with `304` answers, a folder listing behind Access `private, no-store`.
 - Only `GET` and `HEAD` are answered, by the server itself; `HEAD` works wherever `GET` does,

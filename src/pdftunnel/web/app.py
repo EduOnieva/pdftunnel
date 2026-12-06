@@ -8,7 +8,14 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
 from pdftunnel.access import HEADER, AccessDeniedError
-from pdftunnel.serve import PRIVATE, ListingMatch, WithHeaders, document_headers, file_response
+from pdftunnel.serve import (
+    PRIVATE,
+    ListingMatch,
+    WithHeaders,
+    document_headers,
+    file_response,
+    request_host,
+)
 from pdftunnel.web import api, health, pages
 from pdftunnel.web.middleware import HeadersAndAccessLog
 from pdftunnel.web.services import WebDeps
@@ -33,8 +40,13 @@ def create_app(deps: WebDeps) -> FastAPI:
     async def serve(request: Request, _path: str) -> Response:
         source = deps.source
         url_path = request.url.path
-        match = source.routes.match(request.headers.get("host"), url_path)
+        host = request.headers.get("host")
+        match = source.routes.match(host, url_path)
         if match is None:
+            # A document at / wins; otherwise the host name's list page, when it has one
+            page = source.page(request_host(host)) if url_path == "/" else None
+            if page is not None:
+                return pages.list_page(deps, request_host(host), page)
             return pages.not_found()
         document = match.document
         extra = document_headers(document)

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="{{ color_scheme }}">
+  <title>{{ page.title }}</title>
+  <meta name="description" content="{{ description }}">
+  <link rel="canonical" href="https://{{ host }}/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ page.title }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:url" content="https://{{ host }}/">
+  {% if image %}
+  <meta property="og:image" content="https://{{ host }}{{ asset_prefix }}/site/{{ image }}">
+  <meta name="twitter:card" content="summary_large_image">
+  {% else %}
+  <meta name="twitter:card" content="summary">
+  {% endif %}
+  {% if not page.search_engines %}
+  <meta name="robots" content="noindex">
+  {% endif %}
+  {% if logo %}
+  <link rel="icon" href="{{ asset_prefix }}/site/{{ logo }}">
+  {% endif %}
+  <link rel="stylesheet" href="{{ asset_prefix }}/page.css">
+  <style>{{ variables|safe }}</style>
+  {% if custom_css %}
+  <link rel="stylesheet" href="{{ asset_prefix }}/custom.css">
+  {% endif %}
+</head>
+<body>
+<div class="page">
+  <header class="head">
+    {% if logo %}
+    <img class="logo" src="{{ asset_prefix }}/site/{{ logo }}" alt="">
+    {% endif %}
+    <h1>{{ page.title }}</h1>
+    {% if page.intro %}
+    <p class="intro">{{ page.intro }}</p>
+    {% endif %}
+    {% if links %}
+    <nav class="links" aria-label="{{ words['page.links'] }}">
+      <div class="row">
+      {% for link in links %}
+      <a class="button{% if loop.first %} primary{% endif %}" href="{{ link.url }}" target="_blank" rel="noopener noreferrer">
+        {% if link.icon %}<img src="{{ asset_prefix }}/site/{{ link.icon }}" alt="" width="24" height="24">{% endif %}
+        <span>{{ link.text }}</span>
+        {% if loop.first %}<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>{% endif %}
+      </a>
+      {% endfor %}
+      </div>
+    </nav>
+    {% endif %}
+  </header>
+  <main>
+    {% if cards %}
+    <ul class="cards">
+      {% for card in cards %}
+      <li class="card">
+        <h2><a class="open" href="{{ card.href }}">{{ card.title }}</a>{% if card.access %}<span class="badge">{{ words['page.login'] }}</span>{% endif %}</h2>
+        {% if card.description %}
+        <p>{{ card.description }}</p>
+        {% endif %}
+        {% if card.video %}
+        <a class="video" href="{{ card.video }}" target="_blank" rel="noopener noreferrer" aria-label="{{ labels.video }}: {{ card.title }}">{{ labels.video }}<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg></a>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">{{ labels.empty }}</p>
+    {% endif %}
+  </main>
+  {% if links or page.footer %}
+  <footer class="foot">
+    {% if links %}
+    <nav aria-label="{{ words['page.links'] }}">
+      {% for link in links %}
+      <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">{{ link.name }}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    {% if page.footer %}
+    <p>{{ page.footer }}</p>
+    {% endif %}
+  </footer>
+  {% endif %}
+</div>
+</body>
+</html>

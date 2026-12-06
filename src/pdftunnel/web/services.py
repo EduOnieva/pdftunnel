@@ -1,8 +1,10 @@
 """What the web layer needs from the rest of the application, as protocols."""
 
+from pathlib import Path
 from typing import Protocol
 
 from pdftunnel.access import AccessVerifier
+from pdftunnel.config.pages import Page
 from pdftunnel.config.schema import Config
 from pdftunnel.serve import Counters, RouteTable
 from pdftunnel.store import Documents
@@ -22,6 +24,13 @@ class ConfigSource(Protocol):
     def verifier(self) -> AccessVerifier | None: ...
     @property
     def config_error(self) -> str | None: ...
+    def page(self, host: str) -> Page | None:
+        """The list page of a host name, when it has a working one."""
+        ...
+
+    def page_hosts(self) -> list[str]:
+        """The host names with a working list page."""
+        ...
 
 
 class TunnelSource(Protocol):
@@ -40,6 +49,8 @@ class WebDeps(Protocol):
     def version(self) -> str: ...
     @property
     def api_token(self) -> str | None: ...
+    @property
+    def site_dir(self) -> Path: ...
     @property
     def custom_css(self) -> str | None:
         """Path of the operator's stylesheet, when the file exists."""

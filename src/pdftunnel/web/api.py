@@ -113,7 +113,7 @@ def status_payload(deps: WebDeps) -> dict[str, Any]:
             "hosts": list(source.config.hosts),
             "documents": len(documents.entries),
             "broken": len(documents.broken),
-            "pages": [],
+            "pages": source.page_hosts(),
             "access_configured": source.config.access.is_configured,
             "error": source.config_error,
         },

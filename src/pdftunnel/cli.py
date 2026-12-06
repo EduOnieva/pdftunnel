@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from pdftunnel import __version__
 from pdftunnel.app import Application, WebStartError
+from pdftunnel.colors import MINIMUM_CONTRAST, looks
 from pdftunnel.config import (
     EXAMPLE_TEXT,
     Config,
@@ -27,10 +28,12 @@ from pdftunnel.config import (
     format_validation_errors,
     load_config,
 )
+from pdftunnel.config.pages import EXAMPLE_PAGES, check_blocks, missing_pictures, read_pages_file
 from pdftunnel.logging_setup import configure_logging
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
 from pdftunnel.store import Documents, DocumentStore, Entry
+from pdftunnel.web.pages import card_entries
 
 EXIT_CONFIG_ERROR = 2
 EXIT_START_ERROR = 3
@@ -56,6 +59,9 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("list", help=list_help, description=list_help)
     commands.add_parser("print-config", help="print the general settings as YAML")
     commands.add_parser("print-example-config", help="print the commented example config.yaml")
+    commands.add_parser(
+        "print-example-pages", help="print an example site/pages.yaml with every key explained"
+    )
     commands.add_parser("healthcheck", help="exit 0 when the local server reports healthy")
     token = commands.add_parser("token", help="print a random token for a secret address")
     token.add_argument("--length", type=int, default=22, help="characters (default 22)")
@@ -75,6 +81,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "print-example-config":
         print(EXAMPLE_TEXT, end="")
+        return 0
+    if args.command == "print-example-pages":
+        print(EXAMPLE_PAGES, end="")
         return 0
     if args.command == "token":
         try:
@@ -174,11 +183,37 @@ def check_config(env: EnvSettings, paths: ConfigPaths, config: Config) -> int:
             line = f"  {entry.id}  {document.host}{document.path}  ->  {target}"
         flags = _flags(entry, table)
         print(line + (f"  [{', '.join(flags)}]" if flags else ""))
+    _check_pages(paths, config, documents, table)
     if env.tunnel_token is None:
         print("run would refuse to start: TUNNEL_TOKEN is not set")
     if config.panel.host is None:
         print("admin would refuse to start: panel.host is not set in config.yaml")
     return 0
+
+
+def _check_pages(
+    paths: ConfigPaths, config: Config, documents: Documents, table: RouteTable
+) -> None:
+    """One line per list page, then its problems and warnings."""
+    blocks, file_problem = read_pages_file(paths.pages_file)
+    result = check_blocks(blocks or {}, config)
+    broken = len(result.broken) + (1 if file_problem else 0)
+    print(f"List pages: {len(result.pages)} working, {broken} broken")
+    for host, page in sorted(result.pages.items()):
+        cards = len(card_entries(documents, table, host, page))
+        print(f"  {host}: {cards} card(s)")
+    problems = [file_problem] if file_problem else []
+    for host in sorted(result.broken):
+        problems += result.broken[host]
+    for line in problems + missing_pictures(result.pages, paths.site_dir):
+        print(f"  {line}")
+    for host, page in sorted(result.pages.items()):
+        for look in looks(page.colors.given(), page.colors_dark.given()):
+            for what, ratio in look.low_contrast():
+                print(
+                    f"  warning: {host}, {look.name} look: {what} has a contrast of "
+                    f"{ratio:.1f}, under {MINIMUM_CONTRAST}"
+                )
 
 
 def list_documents(paths: ConfigPaths, config: Config) -> int:

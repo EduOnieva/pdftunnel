@@ -1,0 +1,432 @@
+import re
+from html.parser import HTMLParser
+from typing import Any
+
+import pytest
+import yaml
+
+from tests.conftest import HOST, OTHER, PDF, write_document
+from tests.web.conftest import make_config
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+
+
+def set_route(paths, doc_id: str, **changes) -> None:
+    file = paths.routes_dir / doc_id / "route.yaml"
+    data = yaml.safe_load(file.read_text())
+    data.update(changes)
+    file.write_text(yaml.safe_dump(data, allow_unicode=True))
+
+
+def write_pages(paths, pages: dict[str, Any]) -> None:
+    paths.site_dir.mkdir(exist_ok=True)
+    paths.pages_file.write_text(yaml.safe_dump(pages, allow_unicode=True))
+
+
+@pytest.fixture
+def site(paths, deps):
+    """A list page for docs.example.com; the document at / moves to /catalogue."""
+    set_route(paths, "catalogue-k3f9", path="/catalogue", created="2026-12-01T10:00:00Z")
+    set_route(paths, "download-a1b2", title="Download", created="2026-12-03T10:00:00Z")
+    write_pages(paths, {HOST: {"title": "Free guides", "intro": "Keep them."}})
+    deps.source.reconfigure()
+    return paths
+
+
+def reload(deps, paths, pages: dict[str, Any] | None = None) -> None:
+    if pages is not None:
+        write_pages(paths, pages)
+    deps.source.reconfigure()
+
+
+class Links(HTMLParser):
+    """Every address the page names, by tag and attribute."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[tuple[str, dict[str, str | None]]] = []
+        self.scripts = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self.scripts += 1
+        self.found.append((tag, dict(attrs)))
+
+
+def parse(html: str) -> Links:
+    links = Links()
+    links.feed(html)
+    return links
+
+
+def card_titles(html: str) -> list[str]:
+    return re.findall(r'<a class="open" href="[^"]*">([^<]*)</a>', html)
+
+
+async def test_the_page(client, site):
+    response = await client.get("/")
+    assert response.status_code == 200
+    html = response.text
+    assert '<html lang="en">' in html and "<title>Free guides</title>" in html
+    assert "<h1>Free guides</h1>" in html and '<p class="intro">Keep them.</p>' in html
+    headers = response.headers
+    assert headers["content-type"].startswith("text/html")
+    assert headers["cache-control"] == "no-cache"
+    assert headers["content-security-policy"].startswith("default-src 'none'")
+    assert headers["x-frame-options"] == "DENY"
+    assert "x-robots-tag" not in headers and 'name="robots"' not in html
+    assert (await client.head("/")).status_code == 200
+
+
+async def test_which_documents_are_on_it(client, site, paths, deps):
+    write_document(paths, "broken-b4d1", f"host: {HOST}\npath: nope\nfile: a.pdf\nlisted: true\n")
+    set_route(paths, "off-0ff1", listed=True)
+    set_route(paths, "missing-m1ss", listed=True)
+    set_route(paths, "other-0th3", listed=True)
+    write_document(
+        paths,
+        "nolist-n0l1",
+        {"host": HOST, "path": "/n/", "dir": "files", "listed": True},
+        {"files/a.pdf": PDF},
+    )
+    reload(deps, paths)
+    titles = card_titles((await client.get("/")).text)
+    # listed, switched on, not broken, file there; a folder only with a listing
+    assert sorted(titles) == ["Catálogo 2026.pdf", "Documents", "Download"]
+
+
+async def test_another_host_names_documents_never_appear(client, site, paths, deps):
+    write_pages(paths, {HOST: {"title": "A"}, OTHER: {"title": "B"}})
+    set_route(paths, "other-0th3", path="/x", listed=True, title="Other host")
+    reload(deps, paths)
+    assert "Other host" not in (await client.get("/")).text
+    other = await client.get("/", headers={"Host": OTHER})
+    assert card_titles(other.text) == ["Other host"]
+
+
+@pytest.mark.parametrize(
+    ("order", "expected"),
+    [
+        # Documents is a folder without `created`: the oldest
+        ("newest", ["Download", "Catálogo 2026.pdf", "Documents"]),
+        ("oldest", ["Documents", "Catálogo 2026.pdf", "Download"]),
+        ("title", ["Catálogo 2026.pdf", "Documents", "Download"]),
+    ],
+)
+async def test_the_three_orders(client, site, paths, deps, order, expected):
+    reload(deps, paths, {HOST: {"title": "T", "order": order}})
+    assert card_titles((await client.get("/")).text) == expected
+
+
+async def test_ties_follow_each_other_by_title_then_id(client, site, paths, deps):
+    for doc_id, title in (
+        ("zz-same-0001", "beta"),
+        ("aa-same-0002", "Alpha"),
+        ("bb-same-0003", "beta"),
+    ):
+        write_document(
+            paths,
+            doc_id,
+            {"host": HOST, "path": f"/{doc_id}", "file": "a.pdf", "listed": True, "title": title},
+            {"a.pdf": PDF},
+        )
+    for name in ("catalogue-k3f9", "download-a1b2", "docs-d0c5"):
+        set_route(paths, name, listed=False)
+    reload(deps, paths, {HOST: {"title": "T", "order": "newest"}})
+    html = (await client.get("/")).text
+    assert re.findall(r'href="/([a-z]{2}-same-\d{4})"', html) == [
+        "aa-same-0002",
+        "bb-same-0003",
+        "zz-same-0001",
+    ]
+
+
+async def test_a_card_with_and_without_description_and_video(client, site, paths, deps):
+    set_route(
+        paths,
+        "download-a1b2",
+        description="Valid until June.",
+        video="https://video.example/watch/abc",
+    )
+    reload(deps, paths)
+    html = (await client.get("/")).text
+    assert "<p>Valid until June.</p>" in html
+    assert (
+        '<a class="video" href="https://video.example/watch/abc" target="_blank" '
+        'rel="noopener noreferrer" aria-label="Video: Download">Video' in html
+    )
+    assert html.count('class="video"') == 1  # only the card that has one
+
+
+async def test_the_card_link_and_the_links_of_other_sites(client, site, paths, deps):
+    reload(
+        deps,
+        paths,
+        {
+            HOST: {
+                "title": "T",
+                "links": [
+                    {"name": "Social", "url": "https://social.example/me", "text": "Follow me"},
+                    {"name": "Video", "url": "https://video.example/@me"},
+                ],
+                "footer": "(c) Example",
+            }
+        },
+    )
+    page = parse((await client.get("/")).text)
+    anchors = [attrs for tag, attrs in page.found if tag == "a"]
+    for attrs in anchors:
+        href = attrs["href"] or ""
+        if href.startswith("https://"):
+            assert attrs.get("target") == "_blank" and attrs.get("rel") == "noopener noreferrer"
+        else:
+            assert "target" not in attrs, href
+    html = (await client.get("/")).text
+    assert 'class="button primary" href="https://social.example/me"' in html
+    assert "<span>Follow me</span>" in html and "<span>Video</span>" in html
+    assert ">Social</a>" in html and "<p>(c) Example</p>" in html
+
+
+async def test_card_addresses_are_percent_encoded(client, site, paths, deps):
+    set_route(paths, "download-a1b2", path="/precios 2027/catálogo")
+    reload(deps, paths)
+    html = (await client.get("/")).text
+    assert 'href="/precios%202027/cat%C3%A1logo"' in html
+    assert (await client.get("/precios%202027/cat%C3%A1logo")).status_code == 200
+
+
+async def test_the_access_mark(client, site, paths, deps):
+    set_route(paths, "private-pr1v", listed=True)
+    reload(deps, paths)
+    assert '<span class="badge">login</span>' in (await client.get("/")).text
+
+
+async def test_the_empty_page_and_its_labels(client, site, paths, deps):
+    for name in ("catalogue-k3f9", "download-a1b2", "docs-d0c5"):
+        set_route(paths, name, listed=False)
+    reload(deps, paths)
+    assert '<p class="empty">Nothing published yet.</p>' in (await client.get("/")).text
+    reload(deps, paths, {HOST: {"title": "T", "language": "es"}})
+    html = (await client.get("/")).text
+    assert '<html lang="es">' in html and "Aún no hay nada publicado." in html
+    reload(deps, paths, {HOST: {"title": "T", "labels": {"empty": "Soon."}}})
+    assert '<p class="empty">Soon.</p>' in (await client.get("/")).text
+
+
+async def test_the_page_language_defaults_to_the_site(client, site, paths, deps):
+    deps.source.reconfigure(make_config(site={"language": "es"}))
+    set_route(paths, "download-a1b2", video="https://video.example/x")
+    deps.source.reconfigure()
+    html = (await client.get("/")).text
+    assert '<html lang="es">' in html and ">Vídeo<svg" in html
+
+
+async def test_every_text_is_escaped(client, site, paths, deps):
+    set_route(paths, "download-a1b2", title="<script>alert(1)</script>", description="a & <b>")
+    reload(
+        deps,
+        paths,
+        {HOST: {"title": "<b>Guides</b>", "intro": '"quoted" <i>', "footer": "<script>x"}},
+    )
+    html = (await client.get("/")).text
+    assert "<script>" not in html and "<b>" not in html and "<i>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html and "a &amp; &lt;b&gt;" in html
+    assert "&#34;quoted&#34;" in html
+
+
+async def test_search_engines_both_ways(client, site, paths, deps):
+    reload(deps, paths, {HOST: {"title": "T", "search_engines": False}})
+    response = await client.get("/")
+    assert response.headers["x-robots-tag"] == "noindex"
+    assert '<meta name="robots" content="noindex">' in response.text
+
+
+@pytest.mark.parametrize(
+    ("theme", "scheme", "media"),
+    [("auto", "light dark", True), ("light", "light", False), ("dark", "dark", False)],
+)
+async def test_themes(client, site, paths, deps, theme, scheme, media):
+    reload(deps, paths, {HOST: {"title": "T", "theme": theme}})
+    html = (await client.get("/")).text
+    assert f'<meta name="color-scheme" content="{scheme}">' in html
+    assert ("@media (prefers-color-scheme:dark)" in html) is media
+    style = re.search(r"<style>(.*?)</style>", html, re.S)
+    assert style is not None
+    assert f"color-scheme:{'dark' if theme == 'dark' else 'light'}" in style.group(1)
+
+
+async def test_the_derived_colours_with_a_pale_accent(client, site, paths, deps):
+    reload(deps, paths, {HOST: {"title": "T", "colors": {"accent": "#ffeb3b"}}})
+    style = re.search(r"<style>(.*?)</style>", (await client.get("/")).text, re.S)
+    assert style is not None
+    light, dark = style.group(1).split("@media")
+    assert "--accent:#FFEB3B;--accent-text:#15171C;--ink:#FFEB3B" in light
+    assert "--accent:#FFEB3B;--accent-text:#15171C;--ink:#FFF493" in dark
+
+
+async def test_a_document_at_the_root_wins(client, site, paths, deps):
+    set_route(paths, "catalogue-k3f9", path="/")
+    reload(deps, paths)
+    assert (await client.get("/")).headers["content-type"] == "application/pdf"
+
+
+async def test_a_folder_at_the_root_wins_only_with_a_listing(client, site, paths, deps):
+    set_route(paths, "plain-p1a2", path="/")
+    reload(deps, paths)
+    assert "<h1>Free guides</h1>" in (await client.get("/")).text
+    set_route(paths, "plain-p1a2", path="/", listing=True)
+    reload(deps, paths)
+    assert "Free guides" not in (await client.get("/")).text
+
+
+async def test_a_host_name_without_a_block_has_no_page(client, site):
+    response = await client.get("/", headers={"Host": OTHER})
+    assert response.headers["content-type"] == "application/pdf"  # its document at /
+    assert (await client.get("/nope")).status_code == 404
+
+
+async def test_the_head(client, site, paths, deps):
+    paths.site_dir.joinpath("logo.png").write_bytes(PNG)
+    paths.site_dir.joinpath("preview.png").write_bytes(PNG)
+    reload(deps, paths, {HOST: {"title": "T", "logo": "logo.png", "image": "preview.png"}})
+    html = (await client.get("/")).text
+    assert f'<link rel="canonical" href="https://{HOST}/">' in html
+    assert f'<meta property="og:url" content="https://{HOST}/">' in html
+    assert f'content="https://{HOST}/_pdftunnel/site/preview.png"' in html
+    assert '<meta name="twitter:card" content="summary_large_image">' in html
+    assert '<link rel="icon" href="/_pdftunnel/site/logo.png">' in html
+    assert '<meta name="description" content="T">' in html  # no intro: the title
+    reload(deps, paths, {HOST: {"title": "T", "intro": "I"}})
+    html = (await client.get("/")).text
+    assert '<meta name="twitter:card" content="summary">' in html and "og:image" not in html
+    assert '<meta name="description" content="I">' in html
+    reload(deps, paths, {HOST: {"title": "T", "intro": "I", "description": "D"}})
+    assert '<meta property="og:description" content="D">' in (await client.get("/")).text
+
+
+async def test_no_script_and_no_other_origin(client, site, paths, deps, tmp_path):
+    paths.site_dir.joinpath("logo.png").write_bytes(PNG)
+    paths.site_dir.joinpath("icon.svg").write_bytes(SVG)
+    set_route(paths, "download-a1b2", video="https://video.example/x")
+    deps.custom_css = str(tmp_path / "custom.css")
+    links = [{"name": "S", "url": "https://social.example/me", "icon": "icon.svg"}]
+    reload(deps, paths, {HOST: {"title": "T", "logo": "logo.png", "links": links}})
+    page = parse((await client.get("/")).text)
+    assert page.scripts == 0
+    configured = {"https://social.example/me", "https://video.example/x"}
+    for tag, attrs in page.found:
+        for name in ("src", "href"):
+            value = attrs.get(name)
+            if value is None:
+                continue
+            if tag == "a" and value in configured:
+                continue
+            assert value.startswith(("/", f"https://{HOST}/")), (tag, name, value)
+    assert "/_pdftunnel/custom.css" in str(page.found)
+
+
+class TestPictures:
+    async def test_served_with_their_headers(self, client, site, paths):
+        paths.site_dir.joinpath("logo.png").write_bytes(PNG)
+        paths.site_dir.joinpath("icon.SVG").write_bytes(SVG)
+        response = await client.get("/_pdftunnel/site/logo.png")
+        assert response.status_code == 200 and response.content == PNG
+        headers = response.headers
+        assert headers["content-type"] == "image/png"
+        assert headers["cache-control"] == "public, max-age=300"
+        assert headers["x-content-type-options"] == "nosniff"
+        assert headers["content-security-policy"] == (
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        )
+        again = await client.get(
+            "/_pdftunnel/site/logo.png", headers={"If-None-Match": headers["etag"]}
+        )
+        assert again.status_code == 304
+        svg = await client.get("/_pdftunnel/site/icon.SVG", headers={"Host": "nope.example.net"})
+        assert svg.status_code == 200 and svg.headers["content-type"] == "image/svg+xml"
+        assert "sandbox" in svg.headers["content-security-policy"]
+        assert (await client.head("/_pdftunnel/site/logo.png")).content == b""
+
+    async def test_no_cache_with_max_age_zero(self, client, site, paths, deps):
+        paths.site_dir.joinpath("logo.png").write_bytes(PNG)
+        deps.source.reconfigure(make_config(cache={"max_age": 0}))
+        response = await client.get("/_pdftunnel/site/logo.png")
+        assert response.headers["cache-control"] == "no-cache"
+
+    async def test_not_counted(self, client, site, paths, deps):
+        paths.site_dir.joinpath("logo.png").write_bytes(PNG)
+        await client.get("/_pdftunnel/site/logo.png")
+        await client.get("/")
+        assert deps.counters.snapshot() == {}
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/_pdftunnel/site/pages.yaml",
+            "/_pdftunnel/site/logo.gif",
+            "/_pdftunnel/site/.hidden.png",
+            "/_pdftunnel/site/missing.png",
+            "/_pdftunnel/site/folder.png",
+            "/_pdftunnel/site/escape.png",
+            "/_pdftunnel/site/../config.yaml",
+            "/_pdftunnel/site/%2e%2e/config.yaml",
+            "/_pdftunnel/site/..%2Fconfig.yaml",
+            "/_pdftunnel/site/sub/a.png",
+            "/_pdftunnel/site/logo.png%00",
+            "/_pdftunnel/site/",
+            "/_pdftunnel/site",
+        ],
+    )
+    async def test_refused(self, client, site, paths, tmp_path, path):
+        paths.site_dir.joinpath("logo.gif").write_bytes(b"GIF89a")
+        paths.site_dir.joinpath(".hidden.png").write_bytes(PNG)
+        paths.site_dir.joinpath("folder.png").mkdir()
+        (paths.site_dir / "sub").mkdir()
+        paths.site_dir.joinpath("sub", "a.png").write_bytes(PNG)
+        outside = tmp_path / "outside.png"
+        outside.write_bytes(PNG)
+        paths.site_dir.joinpath("escape.png").symlink_to(outside)
+        response = await client.get(path)
+        assert response.status_code == 404
+        assert response.headers["cache-control"] == "no-store"
+
+    async def test_a_link_inside_site_is_fine(self, client, site, paths):
+        paths.site_dir.joinpath("real.png").write_bytes(PNG)
+        paths.site_dir.joinpath("alias.png").symlink_to(paths.site_dir / "real.png")
+        assert (await client.get("/_pdftunnel/site/alias.png")).status_code == 200
+
+    async def test_a_named_picture_that_is_not_there_is_left_out(self, client, site, paths, deps):
+        links = [{"name": "S", "url": "https://social.example/me", "icon": "icon.svg"}]
+        reload(deps, paths, {HOST: {"title": "T", "logo": "logo.png", "links": links}})
+        html = (await client.get("/")).text
+        assert "logo.png" not in html and "icon.svg" not in html
+        assert "<span>S</span>" in html  # the button, without its icon
+        # A picture that arrives later is on the page at the next visit, with no reload
+        paths.site_dir.joinpath("logo.png").write_bytes(PNG)
+        paths.site_dir.joinpath("icon.svg").write_bytes(SVG)
+        html = (await client.get("/")).text
+        assert 'class="logo" src="/_pdftunnel/site/logo.png"' in html
+        assert 'src="/_pdftunnel/site/icon.svg" alt="" width="24" height="24"' in html
+
+
+async def test_the_page_stylesheet(client):
+    css = await client.get("/_pdftunnel/page.css")
+    assert css.status_code == 200 and css.headers["cache-control"] == "no-cache"
+    assert css.headers["content-type"].startswith("text/css")
+    again = await client.get("/_pdftunnel/page.css", headers={"If-None-Match": css.headers["etag"]})
+    assert again.status_code == 304
+
+
+async def test_the_page_stylesheet_has_no_gap_on_a_flex_box(client):
+    css = (await client.get("/_pdftunnel/page.css")).text
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+    for selector, body in rules:
+        if "gap:" in body:
+            assert "display:grid" in body, selector
+
+
+async def test_the_status_api_names_the_pages(client, site, deps):
+    deps.api_token = "t"
+    body = (await client.get("/api/status", headers={"Authorization": "Bearer t"})).json()
+    assert body["config"]["pages"] == [HOST]

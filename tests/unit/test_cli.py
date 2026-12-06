@@ -267,3 +267,41 @@ def test_healthcheck_nothing_listening(monkeypatch, capsys):
     monkeypatch.setenv("WEB_PORT", str(port))
     assert main(["healthcheck"]) == 1
     assert capsys.readouterr().out.startswith("unhealthy:")
+
+
+def test_print_example_pages(capsys):
+    from pdftunnel.config.pages import EXAMPLE_PAGES
+
+    assert main(["print-example-pages"]) == 0
+    out = capsys.readouterr().out
+    assert out == EXAMPLE_PAGES and "the same name twice" in out
+
+
+def test_check_config_lists_the_pages(monkeypatch, paths, capsys):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("TUNNEL_TOKEN", "x")
+    paths.config_file.write_text(CONFIG)
+    paths.site_dir.mkdir()
+    paths.pages_file.write_text(
+        f"{HOST}:\n  title: Guides\n  logo: logo.png\n  colors: {{accent: '#FFEB3B'}}\n"
+        f"{OTHER}:\n  title: Other\n  links: [{{name: N, url: 'http://x.example'}}]\n"
+    )
+    assert main(["check-config"]) == 0
+    out = capsys.readouterr().out
+    assert "List pages: 1 working, 1 broken\n" in out
+    assert f"  {HOST}: 3 card(s)\n" in out  # the listed documents whose file is there
+    assert f"  site/pages.yaml: {OTHER}: links[0].url: must start with https://\n" in out
+    assert f"  site/pages.yaml: {HOST}: logo: logo.png is not in site/\n" in out
+    assert f"  warning: {HOST}, light look: link colour on card has a contrast of 1.2" in out
+    assert "under 4.5" in out
+
+
+def test_check_config_with_a_broken_pages_file(monkeypatch, paths, capsys):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    paths.config_file.write_text(CONFIG)
+    paths.site_dir.mkdir()
+    paths.pages_file.write_text("- not a mapping\n")
+    assert main(["check-config"]) == 0  # never a refusal
+    out = capsys.readouterr().out
+    assert "List pages: 0 working, 1 broken" in out
+    assert "  site/pages.yaml: the top level must be a mapping" in out

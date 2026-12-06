@@ -3,7 +3,7 @@ import shutil
 import pytest
 
 from pdftunnel.config.schema import AccessConfig, Config
-from pdftunnel.serve.routes import FileMatch, ListingMatch, RouteTable, request_host
+from pdftunnel.serve.routes import FileMatch, ListingMatch, RouteTable, request_host, site_picture
 from pdftunnel.store import DocumentStore
 from tests.conftest import HOST, OTHER, PDF, write_document
 
@@ -255,3 +255,48 @@ def test_file_for_and_folder_for(table, paths):
     assert table.file_for(documents.get("off-0ff1")) is not None  # not served, but there
     assert table.folder_for(documents.get("docs-d0c5")) is not None
     assert table.folder_for(documents.get("catalogue-k3f9")) is None
+
+
+class TestSitePicture:
+    @pytest.fixture
+    def site(self, paths, tmp_path):
+        site = paths.site_dir
+        site.mkdir()
+        (site / "logo.png").write_bytes(b"png")
+        (site / "pages.yaml").write_text("x: {}")
+        (site / ".hidden.png").write_bytes(b"png")
+        (site / "folder.png").mkdir()
+        (tmp_path / "outside.png").write_bytes(b"png")
+        (site / "escape.png").symlink_to(tmp_path / "outside.png")
+        (site / "alias.png").symlink_to(site / "logo.png")
+        (site / "to-route.png").symlink_to(paths.routes_dir / "catalogue-k3f9" / "catalogue.pdf")
+        return site
+
+    def test_a_picture(self, site):
+        assert site_picture(site, "logo.png") == (site / "logo.png").resolve()
+        assert site_picture(site, "alias.png") == (site / "logo.png").resolve()
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "pages.yaml",
+            ".hidden.png",
+            "folder.png",
+            "escape.png",
+            "to-route.png",
+            "missing.png",
+            "../logo.png",
+            "..",
+            "sub/logo.png",
+            "logo.png\x00",
+            "logo.png/",
+            "",
+            "logo.gif",
+            "a" * 101 + ".png",
+        ],
+    )
+    def test_refused(self, site, name):
+        assert site_picture(site, name) is None
+
+    def test_no_site_folder(self, tmp_path):
+        assert site_picture(tmp_path / "none", "logo.png") is None

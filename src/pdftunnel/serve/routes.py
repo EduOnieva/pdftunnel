@@ -4,13 +4,14 @@ The rules that keep the folders private: a request only ever reaches a file a sw
 document names, under the host name that document belongs to; every candidate is resolved
 (symlinks followed) and must still lie inside that document's own folder; dotfiles are
 invisible, and only regular files are served. The host name only chooses among documents; it
-never becomes part of a path.
+never becomes part of a path. The pictures of a list page follow the same rules inside `site/`.
 """
 
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from pdftunnel.config.pages import is_picture_name
 from pdftunnel.config.schema import Document
 from pdftunnel.store import Entry
 
@@ -70,6 +71,18 @@ def _resolve_inside(root: Path, candidate: Path) -> Path | None:
     if not resolved.is_relative_to(root) or not resolved.is_file():
         return None
     return resolved
+
+
+def site_picture(site_dir: Path, name: str) -> Path | None:
+    """A picture of `site/` for a list page: one plain picture name, a regular file whose
+    resolved path stays inside `site/`. So `pages.yaml` and dotfiles are never served."""
+    if "\x00" in name or not is_picture_name(name):
+        return None
+    try:
+        root = site_dir.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return _resolve_inside(root, root / name)
 
 
 class RouteTable:

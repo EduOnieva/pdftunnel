@@ -2,8 +2,10 @@
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 
 from pdftunnel.access import AccessVerifier
+from pdftunnel.config.pages import Page, SitePages
 from pdftunnel.config.schema import Config
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
@@ -51,6 +53,14 @@ class FakeSource:
         store.scan()
         self.documents = store.resolve(self.config)
         self.routes = RouteTable(self.paths.routes_dir, self.config.hosts, self.documents.entries)
+        self.pages = SitePages(self.paths.pages_file, self.paths.site_dir)
+        self.pages.load(self.config)
+
+    def page(self, host: str) -> Page | None:
+        return self.pages.get(host)
+
+    def page_hosts(self) -> list[str]:
+        return sorted(self.pages.pages)
 
 
 @dataclass
@@ -62,3 +72,7 @@ class FakeDeps:
     api_token: str | None = None
     custom_css: str | None = None
     extra: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def site_dir(self) -> Path:
+        return self.source.paths.site_dir

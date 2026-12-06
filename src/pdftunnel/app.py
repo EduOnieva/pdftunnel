@@ -6,12 +6,14 @@ import contextlib
 import logging
 import signal
 from dataclasses import dataclass
+from pathlib import Path
 
 import uvicorn
 
 from pdftunnel import __version__
 from pdftunnel.access import AccessVerifier
 from pdftunnel.config import Config, ConfigError, ConfigWatcher, EnvSettings, load_config
+from pdftunnel.config.pages import Page, SitePages
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
 from pdftunnel.store import Documents, DocumentStore
@@ -40,6 +42,8 @@ class LiveState:
         self._documents = Documents()
         self._routes = RouteTable(paths.routes_dir, (), ())
         self._rebuild()
+        self._pages = SitePages(paths.pages_file, paths.site_dir)
+        self._pages.load(config)
 
     @staticmethod
     def _build_verifier(config: Config) -> AccessVerifier | None:
@@ -60,6 +64,8 @@ class LiveState:
         if config.host_set != previous.host_set or config.access != previous.access:
             self._rebuild()
             log.info("Documents reloaded: %s", self._documents.summary())
+        if config.host_set != previous.host_set:
+            self._pages.recheck(config)
 
     def poll_documents(self) -> bool:
         """Look at routes/ and take what changed. Returns whether anything did."""
@@ -68,6 +74,16 @@ class LiveState:
         self._rebuild()
         log.info("Documents reloaded: %s", self._documents.summary())
         return True
+
+    def poll_pages(self) -> bool:
+        """Read site/pages.yaml again once a change has settled."""
+        return self._pages.poll(self._config)
+
+    def page(self, host: str) -> Page | None:
+        return self._pages.get(host)
+
+    def page_hosts(self) -> list[str]:
+        return sorted(self._pages.pages)
 
     def set_error(self, message: str | None) -> None:
         self._error = message
@@ -101,6 +117,10 @@ class Deps:
     version: str
     api_token: str | None
     paths: ConfigPaths
+
+    @property
+    def site_dir(self) -> Path:
+        return self.paths.site_dir
 
     @property
     def custom_css(self) -> str | None:
@@ -170,6 +190,7 @@ class Application:
                 watcher.poll()
                 live.set_error(watcher.last_error)
                 live.poll_documents()
+                live.poll_pages()
 
         async def flush() -> None:
             while True:

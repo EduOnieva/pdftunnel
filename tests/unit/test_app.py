@@ -216,3 +216,41 @@ async def test_run_warns_without_hosts(paths, monkeypatch, caplog):
 
 def test_parse_helper_is_exported():
     assert parse_config_text("") == Config()
+
+
+async def test_run_serves_and_reloads_the_list_pages(paths, monkeypatch, caplog):
+    third = "third.example.net"
+    port = free_port()
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("TUNNEL_TOKEN", "x")
+    monkeypatch.setenv("WEB_PORT", str(port))
+    monkeypatch.setenv("RELOAD_SECONDS", "0.05")
+    monkeypatch.setenv("CLOUDFLARED_BIN", str(FAKES_BIN / "cloudflared"))
+    paths.config_file.write_text(f"hosts: [{HOST}, {OTHER}, {third}]\n")
+    paths.site_dir.mkdir()
+    paths.pages_file.write_text(f"{third}:\n  title: First\n")
+    caplog.set_level(logging.INFO)
+    task = asyncio.create_task(Application(EnvSettings(), paths).run())
+    async with httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{port}", headers={"Host": third}
+    ) as client:
+
+        async def page_says(text: str) -> bool:
+            try:
+                return text in (await client.get("/")).text
+            except httpx.ConnectError:
+                return False
+
+        await _until(lambda: page_says("<h1>First</h1>"), 10)
+        paths.pages_file.write_text(f"{third}:\n  title: Second\n")
+        _touch(paths.pages_file)
+        await _until(lambda: page_says("<h1>Second</h1>"))
+        paths.pages_file.write_text(f"{third}:\n  title: ''\n")
+        _touch(paths.pages_file)
+        await _until(lambda: _logged(caplog, "List pages: 1 working, 1 broken"))
+        assert await page_says("<h1>Second</h1>")  # the last good page stays
+    os.kill(os.getpid(), signal.SIGTERM)
+    async with asyncio.timeout(10):
+        await task
+    assert "List pages: 1 working, 0 broken" in caplog.text
+    assert f"site/pages.yaml: {third}: title: must have 1 to 80 characters" in caplog.text

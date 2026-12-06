@@ -11,9 +11,17 @@ from pdftunnel.serve.responses import (
     file_response,
     media_type_for,
     page_cache_control,
+    picture_response,
     stylesheet_response,
 )
-from pdftunnel.serve.routes import FileMatch, ListingMatch, Match, RouteTable, request_host
+from pdftunnel.serve.routes import (
+    FileMatch,
+    ListingMatch,
+    Match,
+    RouteTable,
+    request_host,
+    site_picture,
+)
 
 __all__ = [
     "NO_STORE",
@@ -30,6 +38,8 @@ __all__ = [
     "file_response",
     "media_type_for",
     "page_cache_control",
+    "picture_response",
     "request_host",
+    "site_picture",
     "stylesheet_response",
 ]

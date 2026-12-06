@@ -1,16 +1,28 @@
-"""The HTML pages: folder listings, and the stylesheets."""
+"""The HTML pages: the list page of a host name, folder listings, the stylesheets and the
+pictures of `site/`."""
 
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from pdftunnel.colors import looks
+from pdftunnel.config.pages import Order, Page, Theme
 from pdftunnel.config.schema import Document
 from pdftunnel.i18n import words
-from pdftunnel.serve import PAGE_CSP, page_cache_control, stylesheet_response
+from pdftunnel.serve import (
+    PAGE_CSP,
+    RouteTable,
+    page_cache_control,
+    picture_response,
+    site_picture,
+    stylesheet_response,
+)
+from pdftunnel.store import Documents, Entry
 from pdftunnel.web.services import WebDeps
 
 TEMPLATES = Path(__file__).parent / "templates"
@@ -73,6 +85,110 @@ def listing_page(deps: WebDeps, document: Document, directory: Path) -> HTMLResp
     )
 
 
+# What may stay as it is in an address on a page; everything else is percent-encoded, so a
+# space or an accent never breaks the link
+_ADDRESS_SAFE = "/!$&'()*+,;=:@-._~"
+
+
+def card_entries(documents: Documents, routes: RouteTable, host: str, page: Page) -> list[Entry]:
+    """The documents on a host name's list page, in the page's order."""
+    shown: list[Entry] = []
+    for entry in documents.served:
+        document = entry.document
+        if document is None or document.host != host or not document.listed:
+            continue
+        # A card leads somewhere: a file that is there, or a folder with a listing to show
+        if document.is_dir:
+            if not document.listing or routes.folder_for(entry) is None:
+                continue
+        elif routes.file_for(entry) is None:
+            continue
+        shown.append(entry)
+
+    def by_title(entry: Entry) -> tuple[str, str]:
+        return (entry.document.label.casefold() if entry.document else "", entry.id)
+
+    def by_time(entry: Entry) -> float:
+        created = entry.document.created if entry.document else None
+        return created.timestamp() if created else float("-inf")  # none: the oldest
+
+    shown.sort(key=by_title)  # also how documents that tie follow each other
+    if page.order is Order.NEWEST:
+        shown.sort(key=by_time, reverse=True)
+    elif page.order is Order.OLDEST:
+        shown.sort(key=by_time)
+    return shown
+
+
+def _cards(deps: WebDeps, host: str, page: Page) -> list[dict[str, Any]]:
+    shown = card_entries(deps.source.documents, deps.source.routes, host, page)
+    return [
+        {
+            "href": quote(entry.document.path, safe=_ADDRESS_SAFE),
+            "title": entry.document.label,
+            "description": entry.document.description,
+            "video": entry.document.video,
+            "access": entry.document.access,
+        }
+        for entry in shown
+        if entry.document is not None
+    ]
+
+
+def _variables(page: Page) -> tuple[str, str]:
+    """The page's colour variables, and its color-scheme."""
+    light, dark = looks(page.colors.given(), page.colors_dark.given())
+    if page.theme is Theme.LIGHT:
+        return light.variables(), "light"
+    if page.theme is Theme.DARK:
+        return dark.variables(), "dark"
+    return (
+        f"{light.variables()}\n@media (prefers-color-scheme:dark){{{dark.variables()}}}",
+        "light dark",
+    )
+
+
+def list_page(deps: WebDeps, host: str, page: Page) -> HTMLResponse:
+    language = page.language or deps.source.config.site.language
+    texts = words(language)
+
+    def picture(name: str | None) -> str:
+        # Looked at for every visit: a picture that arrives later is on the next one
+        return name if name and site_picture(deps.site_dir, name) is not None else ""
+
+    variables, color_scheme = _variables(page)
+    html = _env.get_template("page.html").render(
+        language=language.value,
+        words=texts,
+        labels={
+            "video": page.labels.video or texts["page.video"],
+            "empty": page.labels.empty or texts["page.empty"],
+        },
+        page=page,
+        host=host,
+        description=page.description or page.intro or page.title,
+        logo=picture(page.logo),
+        image=picture(page.image),
+        links=[
+            {"name": link.name, "url": link.url, "text": link.label, "icon": picture(link.icon)}
+            for link in page.links
+        ],
+        cards=_cards(deps, host, page),
+        variables=variables,
+        color_scheme=color_scheme,
+        asset_prefix=ASSET_PREFIX,
+        custom_css=deps.custom_css is not None,
+    )
+    headers = {
+        "content-security-policy": PAGE_CSP,
+        "x-frame-options": "DENY",
+        "cache-control": "no-cache",
+    }
+    if not page.search_engines:
+        headers["x-robots-tag"] = "noindex"
+    return HTMLResponse(html, headers=headers)
+
+
 def not_found() -> Response:
     return Response("Not found\n", status_code=404, media_type="text/plain; charset=utf-8")
 
@@ -83,6 +199,22 @@ def router(deps: WebDeps) -> APIRouter:
     @api.api_route(f"{ASSET_PREFIX}/app.css", methods=["GET", "HEAD"], include_in_schema=False)
     async def app_css(request: Request) -> Response:
         return stylesheet_response(STATIC / "app.css", request)
+
+    @api.api_route(f"{ASSET_PREFIX}/page.css", methods=["GET", "HEAD"], include_in_schema=False)
+    async def page_css(request: Request) -> Response:
+        return stylesheet_response(STATIC / "page.css", request)
+
+    @api.api_route(
+        f"{ASSET_PREFIX}/site/{{name}}", methods=["GET", "HEAD"], include_in_schema=False
+    )
+    async def site_file(request: Request, name: str) -> Response:
+        path = site_picture(deps.site_dir, name)
+        if path is None:
+            return not_found()
+        try:
+            return picture_response(path, request, deps.source.config.cache.max_age)
+        except FileNotFoundError:
+            return not_found()  # removed between the check and the answer
 
     @api.api_route(f"{ASSET_PREFIX}/custom.css", methods=["GET", "HEAD"], include_in_schema=False)
     async def custom_css(request: Request) -> Response:
