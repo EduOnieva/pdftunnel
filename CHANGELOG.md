@@ -25,6 +25,12 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   of being written into an unnamed volume.
 
 ### Added
+- `pdftunnel migrate --host <name> [--route PATH=HOST ...] [--no-dry-run]` turns a 1.x folder
+  into the 2.0 layout. Without `--no-dry-run` it only prints its plan. It copies what 1.x
+  served into one folder per document (never a link, never a dotfile, never what a link outside
+  `files/` points to), carries the counters over to the new ids, turns the 1.x index page into
+  a list page, and keeps `config.v1.yaml` and `state/counters.v1.json` for the way back.
+  `files/` is left as it is.
 - `route.yaml` settings: `title`, `description`, `video`, `enabled`, `created`, `updated`.
 - A broken document (no `route.yaml`, a rule broken, a host name not in `hosts:`, `access: true`
   without the `access:` settings, an address another switched-on document already has) is

@@ -31,6 +31,7 @@ from pdftunnel.config import (
 from pdftunnel.config.env import TunnelMode
 from pdftunnel.config.pages import EXAMPLE_PAGES, check_blocks, missing_pictures, read_pages_file
 from pdftunnel.logging_setup import configure_logging
+from pdftunnel.migrate import MigrateError, carry_out, make_plan
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
 from pdftunnel.store import Documents, DocumentStore, Entry
@@ -64,6 +65,26 @@ def build_parser() -> argparse.ArgumentParser:
         "print-example-pages", help="print an example site/pages.yaml with every key explained"
     )
     commands.add_parser("healthcheck", help="exit 0 when the local server reports healthy")
+    migrate = commands.add_parser(
+        "migrate",
+        help="turn a 1.x /config folder into the 2.0 layout (prints the plan; acts only with "
+        "--no-dry-run)",
+    )
+    migrate.add_argument("--host", required=True, help="the host name every 1.x route moves to")
+    migrate.add_argument(
+        "--route",
+        action="append",
+        default=[],
+        metavar="PATH=HOST",
+        help="another host name for the route at PATH (repeatable)",
+    )
+    acting = migrate.add_mutually_exclusive_group()
+    acting.add_argument(
+        "--no-dry-run", dest="act", action="store_true", help="do it, instead of printing the plan"
+    )
+    acting.add_argument(
+        "--dry-run", dest="act", action="store_false", help="print the plan only (the default)"
+    )
     token = commands.add_parser("token", help="print a random token for a secret address")
     token.add_argument("--length", type=int, default=22, help="characters (default 22)")
     return parser
@@ -105,6 +126,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     configure_logging(env.log_level)
     paths = ConfigPaths(config_dir=env.config_dir)
+    if args.command == "migrate":
+        return migrate_folder(paths, args.host, args.route, act=args.act)
     if args.command == "run":
         # Only `run` writes: its state, and the example on a first start. The other commands read
         for problem in paths.ensure(paths.state_dir):
@@ -215,6 +238,29 @@ def _check_pages(
                     f"  warning: {host}, {look.name} look: {what} has a contrast of "
                     f"{ratio:.1f}, under {MINIMUM_CONTRAST}"
                 )
+
+
+def migrate_folder(paths: ConfigPaths, host: str, routes: list[str], *, act: bool) -> int:
+    try:
+        plan = make_plan(paths, host, routes)
+    except MigrateError as exc:
+        print("Cannot migrate:", file=sys.stderr)
+        for problem in exc.problems:
+            print(f"  {problem}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    for line in plan.lines:
+        print(line)
+    print()
+    if not act:
+        print("Nothing was changed. Run again with --no-dry-run to do it.")
+        return 0
+    carry_out(plan, paths)
+    print(
+        "Done. files/ was left as it is: delete it once the new layout is checked. "
+        "The way back: stop the 2.0 container, rename config.v1.yaml to config.yaml and "
+        "state/counters.v1.json to state/counters.json, start the 1.1 image."
+    )
+    return 0
 
 
 def list_documents(paths: ConfigPaths, config: Config) -> int:
