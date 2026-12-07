@@ -733,17 +733,35 @@ class TestPins:
         assert "Fijado" not in (await signed.get("/")).text
         assert actions(paths) == [("pin", "download-a1b2"), ("unpin", "download-a1b2")]
 
-    async def test_the_fourth_pin_is_refused_with_the_three_titles(self, signed, deps, paths, page):
+    @pytest.mark.parametrize(
+        ("seconds_apart", "named"),
+        [
+            # The one pinned last first
+            (1, "Documents, catalogue.pdf, Catálogo 2026.pdf"),
+            # Pinned within one second: by title, as the page shows them
+            (0, "catalogue.pdf, Catálogo 2026.pdf, Documents"),
+        ],
+    )
+    async def test_the_fourth_pin_is_refused_with_the_three_titles(
+        self, signed, deps, paths, page, monkeypatch, seconds_apart, named
+    ):
+        """The panel's own clock is set here: with the real one the three pins fell within one
+        second on a fast machine and across two on a slow one, and the order changed."""
+        from pdftunnel.panel import changes
+
+        start = datetime(2026, 12, 7, 10, 0, 0, tzinfo=UTC)
+        ticks = iter(range(100))
+        monkeypatch.setattr(
+            changes, "_now", lambda: start + timedelta(seconds=seconds_apart * next(ticks))
+        )
         fourth = self.fourth(deps, paths)
         for doc_id in ("catalogue-k3f9", "download-a1b2", "docs-d0c5"):
             assert (await self.pin(signed, deps, doc_id)).status_code == 303
         refused = await self.pin(signed, deps, fourth)
         assert refused.status_code == 409
         assert "Se pueden fijar 3 documentos como máximo." in refused.text
-        # The three, by the names the panel shows, the one pinned last first
-        # The three, by the names the panel shows, in the order of the page: pinned within one
-        # second here, so by title
-        assert "Fijados ahora: catalogue.pdf, Catálogo 2026.pdf, Documents." in refused.text
+        # The three, by the names the panel shows, in the order of the page
+        assert f"Fijados ahora: {named}." in refused.text
         assert document_of(paths, fourth).pinned is None
         # Nothing is unpinned by itself
         for doc_id in ("catalogue-k3f9", "download-a1b2", "docs-d0c5"):
