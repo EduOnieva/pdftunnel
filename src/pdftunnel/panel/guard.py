@@ -9,6 +9,10 @@
 
 A small form is read here, never past 64 KiB, and handed on already parsed. An upload is not
 read here: its handler checks the `csrf` field when it arrives, before the file.
+
+A body that stops arriving ends its request: the server below has no limit of its own for it.
+A small form must be whole within `BODY_SECONDS`; an upload may not pause longer than that
+between two pieces. Either one is answered 408, and the connection is closed.
 """
 
 import asyncio
@@ -38,6 +42,8 @@ LOGIN_PATH = "/login"
 OPEN_PATHS = frozenset({LOGIN_PATH, "/_pdftunnel/panel.css"})
 MAX_FORM_BYTES = 64 * 1024
 MAX_FORM_FIELDS = 50
+# How long a body may stay away. Not a setting: what stands in front may be stricter
+BODY_SECONDS = 60.0
 FORM_TYPE = "application/x-www-form-urlencoded"
 # Where the handlers find what was checked here
 SESSION_KEY = "pdftunnel.session"
@@ -67,6 +73,10 @@ class RefusedError(Exception):
         self.status = status
         self.text = text
         self.headers = headers
+
+
+class BodyStalledError(Exception):
+    """An upload's body stopped arriving."""
 
 
 def header(scope: Scope, name: bytes) -> str | None:
@@ -124,6 +134,28 @@ async def _empty_body() -> Message:
     return {"type": "http.request", "body": b"", "more_body": False}
 
 
+def kept_arriving(receive: Receive, seconds: float) -> Receive:
+    """`receive` for a body that must keep arriving: when no piece of it comes for `seconds`,
+    the read ends with `BodyStalledError`. Counted piece by piece, so a slow upload that keeps
+    arriving is never cut. Once the body is whole the wait has no limit: what follows is the
+    client going away, and that may take as long as the answer does."""
+    whole = False
+
+    async def limited() -> Message:
+        nonlocal whole
+        if whole:
+            return await receive()
+        try:
+            async with asyncio.timeout(seconds):
+                message = await receive()
+        except TimeoutError:
+            raise BodyStalledError from None
+        whole = message["type"] != "http.request" or not message.get("more_body", False)
+        return message
+
+    return limited
+
+
 class Guard:
     def __init__(
         self,
@@ -133,12 +165,14 @@ class Guard:
         sessions: Sessions,
         rule: AddressRule,
         uploads: Callable[[str], bool] = lambda _path: False,
+        body_seconds: float = BODY_SECONDS,
     ) -> None:
         self.app = app
         self._panel_host = panel_host
         self._sessions = sessions
         self._rule = rule
         self._uploads = uploads
+        self._body_seconds = body_seconds
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -157,6 +191,10 @@ class Guard:
                 forced = {name.encode() for name in HEADERS}
                 headers = [(k, v) for k, v in message.get("headers", []) if k.lower() not in forced]
                 headers += [(name.encode(), value.encode()) for name, value in HEADERS.items()]
+                if status == 408:
+                    # The body stopped half-way. What is left of it, should it still come,
+                    # cannot be told from a new request: this connection is over
+                    headers.append((b"connection", b"close"))
                 message = {**message, "headers": headers}
             elif message["type"] == "http.response.body":
                 if method == "HEAD" and message.get("body"):
@@ -220,14 +258,21 @@ class Guard:
         if origin is not None and _origin_host(origin) != panel_host:
             raise RefusedError(403, "Forbidden")
         if self._uploads(path):
-            return receive  # its handler meets the csrf field in the stream, before the file
+            # Its handler meets the csrf field in the stream, before the file
+            return kept_arriving(receive, self._body_seconds)
         return await self._small_form(scope, receive, session, path)
 
     async def _small_form(
         self, scope: Scope, receive: Receive, session: Session | None, path: str
     ) -> Receive:
         kind = (header(scope, b"content-type") or "").partition(";")[0].strip().lower()
-        body = await read_small_body(scope, receive)
+        try:
+            # The whole of it, not piece by piece: /login answers without a session, and a
+            # stranger could send 64 KiB one byte at a time
+            async with asyncio.timeout(self._body_seconds):
+                body = await read_small_body(scope, receive)
+        except TimeoutError:
+            raise RefusedError(408, "Request timeout") from None
         if kind != FORM_TYPE and body:
             raise RefusedError(415, "Unsupported media type")
         form = parse_form(body)

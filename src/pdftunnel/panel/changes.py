@@ -26,7 +26,7 @@ from pdftunnel.panel.files import (
     secret_address,
     stored_as_pdf,
 )
-from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY
+from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY, BodyStalledError
 from pdftunnel.panel.pages import (
     PanelDeps,
     document_page,
@@ -145,6 +145,11 @@ async def _receive(request: Request, deps: PanelDeps, part: Path, on_fields: Any
         reader.close()
         _discard(part)
         raise _stored_nothing(exc) from exc
+    except BodyStalledError as exc:
+        # Nothing came for too long. Its part file goes at once, like every other leftover
+        reader.close()
+        _discard(part)
+        raise UploadRefusedError(408, "panel.error.stalled") from exc
     except BaseException:  # a refusal, a client that went away, a stop that cut the upload
         reader.close()
         _discard(part)
@@ -255,7 +260,12 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             holder = _holder(others, seen.get("host", ""), _typed_path(seen), None)
             errors = field_texts(request, refusal.errors, other=_label(holder) if holder else "")
             problem = error_text(request, refusal)
-            if refusal.key in ("panel.error.file", "panel.error.not_pdf", "panel.error.too_big"):
+            if refusal.key in (
+                "panel.error.file",
+                "panel.error.not_pdf",
+                "panel.error.too_big",
+                "panel.error.stalled",
+            ):
                 errors["file"], problem = problem, ""
             return new_page(request, refusal.status, typed_values(seen), errors, problem)
         settings = chosen[0]

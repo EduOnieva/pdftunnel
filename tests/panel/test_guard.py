@@ -1,6 +1,8 @@
 """Every request is checked: the host, the method, the session, forged requests, the headers."""
 
+import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -460,6 +462,201 @@ class TestTheGuardAlone:
         assert await run(cookie=cookie, origin="https://evil.example") == 403 and read == 0
         assert await run(cookie=cookie, content_type="multipart/form-data; boundary=x") == 200
         assert seen["session"] == session and seen["first"]["body"] == b"the file" and read == 1
+
+
+async def never() -> dict[str, Any]:
+    """A body that does not come: the wait that the server below never ends by itself."""
+    await asyncio.Event().wait()
+    raise AssertionError("nothing sets that event")  # pragma: no cover
+
+
+def pieces_every(seconds: float, messages: list[dict[str, Any]]) -> Any:
+    """A `receive` that hands out one message after each pause, then waits for good."""
+    left = list(messages)
+
+    async def receive() -> dict[str, Any]:
+        if not left:
+            return await never()
+        await asyncio.sleep(seconds)
+        return left.pop(0)
+
+    return receive
+
+
+class TestABodyThatStopsArriving:
+    """The server below has no time limit for a request's body: a POST whose body never came
+    stayed open for good. The panel ends it itself, with 408 and a closed connection."""
+
+    @staticmethod
+    async def ask(
+        app: Any, scope: dict[str, Any], receive: Any
+    ) -> tuple[int, dict[str, str], bytes]:
+        sent: list[dict[str, Any]] = []
+
+        async def send(message: dict[str, Any]) -> None:
+            sent.append(message)
+
+        await app(scope, receive, send)
+        body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+        headers = {name.decode(): value.decode() for name, value in sent[0]["headers"]}
+        return int(sent[0]["status"]), headers, body
+
+    @staticmethod
+    def form(path: str = "/login", **headers: str) -> dict[str, Any]:
+        return TestTheGuardAlone.scope(
+            "POST", path, content_type="application/x-www-form-urlencoded", **headers
+        )
+
+    async def test_a_small_form_that_never_comes(self, deps, paths, caplog):
+        deps.body_seconds = 0.05
+        started = time.monotonic()
+        with caplog.at_level(logging.INFO, logger="pdftunnel.access"):
+            status, headers, body = await self.ask(
+                create_panel_app(deps), self.form(content_length="24"), never
+            )
+        assert (status, body) == (408, b"Request timeout\n")
+        assert time.monotonic() - started < 5
+        # What is left of the body cannot be told from a new request: the connection is over
+        assert headers["connection"] == "close"
+        for name, value in HEADERS.items():
+            assert headers[name] == value
+        assert "set-cookie" not in headers
+        assert not paths.actions_file.exists()  # no password was looked at
+        assert f"POST {PANEL}/login 408 " in caplog.text and "Traceback" not in caplog.text
+
+    async def test_a_small_form_that_stops_half_way(self, deps):
+        deps.body_seconds = 0.05
+        half = pieces_every(0, [{"type": "http.request", "body": b"passw", "more_body": True}])
+        status, headers, _ = await self.ask(create_panel_app(deps), self.form(), half)
+        assert status == 408 and headers["connection"] == "close"
+
+    async def test_a_small_form_sent_a_byte_at_a_time(self, deps):
+        """Every piece comes in time, the whole never does. The sign-in needs no session, so
+        a stranger could hold a request open for as long as 64 KiB last."""
+        deps.body_seconds = 0.15
+        drip = pieces_every(0.02, [{"type": "http.request", "body": b"p", "more_body": True}] * 200)
+        started = time.monotonic()
+        status, _, _ = await self.ask(create_panel_app(deps), self.form(), drip)
+        assert status == 408 and time.monotonic() - started < 2  # not the 4 s of 200 pieces
+
+    async def test_a_form_of_a_signed_in_page_too(self, signed, deps):
+        deps.body_seconds = 0.05
+        scope = self.form("/d/download-a1b2/disable", cookie=f"{COOKIE}={signed.cookies[COOKIE]}")
+        status, headers, _ = await self.ask(create_panel_app(deps), scope, never)
+        assert status == 408 and headers["connection"] == "close"
+
+    async def test_a_small_form_in_pieces_within_the_time_is_read(self, deps):
+        from pdftunnel.panel.guard import FORM_KEY, Guard
+
+        seen: dict[str, Any] = {}
+
+        async def page(scope: Any, receive: Any, send: Any) -> None:
+            seen["form"] = scope[FORM_KEY]
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        guard = Guard(
+            page, panel_host=lambda: PANEL, sessions=deps.sessions, rule=deps.rule, body_seconds=2
+        )
+        slow = pieces_every(
+            0.02,
+            [
+                {"type": "http.request", "body": b"password=", "more_body": True},
+                {"type": "http.request", "body": b"a%20b", "more_body": False},
+            ],
+        )
+        status, headers, _ = await self.ask(guard, self.form(), slow)
+        assert status == 200 and seen["form"] == {"password": "a b"}
+        assert "connection" not in headers  # only a request that was cut closes it
+
+    async def test_no_limit_where_no_body_is_read(self, deps):
+        """A GET is handed on with the server's own `receive`: nothing here waits for a body,
+        and a page that takes its time is not a body that stalled."""
+        from pdftunnel.panel.guard import Guard
+
+        handed: list[Any] = []
+
+        async def page(scope: Any, receive: Any, send: Any) -> None:
+            handed.append(receive)
+            await asyncio.sleep(0.05)
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        guard = Guard(
+            page,
+            panel_host=lambda: PANEL,
+            sessions=deps.sessions,
+            rule=deps.rule,
+            body_seconds=0.01,
+        )
+        scope = TestTheGuardAlone.scope("GET", "/login")
+        status, headers, _ = await self.ask(guard, scope, never)
+        assert status == 200 and handed == [never] and "connection" not in headers
+
+    async def test_the_sixty_seconds(self, deps):
+        from pdftunnel.panel.guard import BODY_SECONDS
+        from pdftunnel.panel.pages import PanelDeps
+
+        assert BODY_SECONDS == 60.0
+        assert PanelDeps.__dataclass_fields__["body_seconds"].default == 60.0
+
+
+class TestKeptArriving:
+    """The limit of an upload: between two pieces, never for the whole of it."""
+
+    @staticmethod
+    def piece(body: bytes, more: bool = True) -> dict[str, Any]:
+        return {"type": "http.request", "body": body, "more_body": more}
+
+    async def test_a_pause_that_is_too_long(self):
+        from pdftunnel.panel.guard import BodyStalledError, kept_arriving
+
+        receive = kept_arriving(pieces_every(0, [self.piece(b"one")]), 0.05)
+        assert (await receive())["body"] == b"one"
+        with pytest.raises(BodyStalledError):
+            await receive()
+
+    async def test_nothing_at_all(self):
+        from pdftunnel.panel.guard import BodyStalledError, kept_arriving
+
+        with pytest.raises(BodyStalledError):
+            await kept_arriving(never, 0.05)()
+
+    async def test_slow_but_arriving_is_never_cut(self):
+        """Eight pieces 30 ms apart take a quarter of a second, with a limit of 150 ms."""
+        from pdftunnel.panel.guard import kept_arriving
+
+        messages = [self.piece(b"x")] * 7 + [self.piece(b"end", more=False)]
+        receive = kept_arriving(pieces_every(0.03, messages), 0.15)
+        started = time.monotonic()
+        bodies = [(await receive())["body"] for _ in messages]
+        assert bodies == [b"x"] * 7 + [b"end"] and time.monotonic() - started > 0.2
+
+    async def test_after_the_last_piece_a_long_wait_is_fine(self):
+        from pdftunnel.panel.guard import kept_arriving
+
+        gone = {"type": "http.disconnect"}
+        receive = kept_arriving(pieces_every(0.1, [self.piece(b"all", more=False), gone]), 0.5)
+        assert (await receive())["body"] == b"all"
+        # The same wrapper, asked again after the body ended: 100 ms pass against no limit
+        assert await receive() == gone
+
+    async def test_a_client_that_goes_away_ends_the_limit_too(self):
+        from pdftunnel.panel.guard import kept_arriving
+
+        gone = {"type": "http.disconnect"}
+        receive = kept_arriving(pieces_every(0.05, [gone, gone]), 0.2)
+        assert await receive() == gone and await receive() == gone
+
+    async def test_a_stop_from_outside_stays_a_stop(self):
+        """The server's cancel at a stop is not a body that stalled."""
+        from pdftunnel.panel.guard import kept_arriving
+
+        task = asyncio.ensure_future(kept_arriving(never, 60)())
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 class TestWhatTheThirdReviewFound:

@@ -36,5 +36,6 @@ def create_panel_app(deps: PanelDeps) -> FastAPI:
         sessions=deps.sessions,
         rule=deps.rule,
         uploads=is_upload,
+        body_seconds=deps.body_seconds,
     )
     return app

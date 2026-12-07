@@ -19,7 +19,7 @@ from pdftunnel.i18n import words
 from pdftunnel.panel.actions import ActionLog
 from pdftunnel.panel.address import document_folder
 from pdftunnel.panel.files import Writer, stored_as_pdf
-from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY
+from pdftunnel.panel.guard import BODY_SECONDS, FORM_KEY, SESSION_KEY
 from pdftunnel.panel.limiter import SignInLimit
 from pdftunnel.panel.password import PasswordChecker, Verdict
 from pdftunnel.panel.session import Session, Sessions, language_cookie, session_cookie
@@ -74,6 +74,8 @@ class PanelDeps:
     # Around the last step of every change: the checks that look at other documents, and the
     # renames. Never around an upload: a slow one must not hold up a switch on another document
     changes: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # How long the body of a POST may stay away before its request ends (the guard says how)
+    body_seconds: float = BODY_SECONDS
 
 
 def _language(request: Request, deps: PanelDeps) -> tuple[Language, bool]:

@@ -1,9 +1,11 @@
 """Uploads, settings, switches and the trash, through the panel's own pages."""
 
+import asyncio
 import json
 import os
 import re
 import stat
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1161,6 +1163,166 @@ class TestWhatHappensMeanwhile:
         token = {"csrf": csrf_of(deps, signed)}
         response = await signed.post(f"/d/download-a1b2/{action}", data=token)
         assert response.status_code == 404
+
+
+def upload_scope(path: str, cookie: str) -> dict[str, Any]:
+    """A POST of a form with a file, as the server hands it to the panel."""
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", PANEL.encode()),
+            (b"cookie", cookie.encode()),
+            (b"content-type", RAW["Content-Type"].encode()),
+        ],
+        "client": ("203.0.113.5", 4000),
+        "server": ("127.0.0.1", 8080),
+    }
+
+
+async def answer_of(
+    app: Any, scope: dict[str, Any], receive: Any
+) -> tuple[int, dict[str, str], str]:
+    sent: list[dict[str, Any]] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    await app(scope, receive, send)
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    headers = {name.decode(): value.decode() for name, value in sent[0]["headers"]}
+    return int(sent[0]["status"]), headers, body.decode()
+
+
+async def never() -> dict[str, Any]:
+    """The wait for a piece that does not come."""
+    await asyncio.Event().wait()
+    raise AssertionError("nothing sets that event")  # pragma: no cover
+
+
+class TestAnUploadThatStopsArriving:
+    """The phone leaves the network in the middle of an upload and no byte comes any more. The
+    server below would wait for good, with the part file on the disk. After the time without
+    a piece the panel ends the request: 408, the connection closed, nothing left behind."""
+
+    @staticmethod
+    def session_of(deps) -> tuple[str, bytes]:
+        from pdftunnel.panel.session import COOKIE
+
+        value, session = deps.sessions.issue(7)
+        return f"{COOKIE}={value}", deps.sessions.csrf_token(session).encode()
+
+    @staticmethod
+    def fields(token: bytes, path: str) -> list[tuple[str, str | None, bytes]]:
+        if path != "/new":
+            return [("csrf", None, token)]
+        return [
+            ("csrf", None, token),
+            ("title", None, b"Typed before"),
+            ("host", None, HOST.encode()),
+            ("enabled", None, b"1"),
+        ]
+
+    @pytest.mark.parametrize("path", ["/new", "/d/download-a1b2/file"])
+    async def test_in_the_middle_of_the_file(self, deps, paths, path, caplog):
+        from pdftunnel.panel import create_panel_app
+
+        deps.body_seconds = 0.05
+        cookie, token = self.session_of(deps)
+        start = raw_body(self.fields(token, path)).rsplit(f"--{BOUNDARY}--".encode(), 1)[0]
+        messages = [
+            {"type": "http.request", "body": start + FILE_HEAD + b"%PDF-half", "more_body": True}
+        ]
+        while_waiting: list[str] = []
+
+        async def receive() -> dict[str, Any]:
+            if messages:
+                return messages.pop(0)
+            while_waiting.extend(p.name for p in paths.incoming_dir.iterdir())
+            return await never()
+
+        before = ids(paths)
+        started = time.monotonic()
+        with caplog.at_level("INFO"):
+            status, headers, page = await answer_of(
+                create_panel_app(deps), upload_scope(path, cookie), receive
+            )
+        assert status == 408 and time.monotonic() - started < 5
+        # What is left of the body cannot be told from a new request
+        assert headers["connection"] == "close" and headers["cache-control"] == "no-store"
+        assert "La subida se ha quedado a medias y no se ha guardado." in page
+        if path == "/new":
+            assert 'value="Typed before"' in page  # nothing has to be typed twice
+        # Its part file was there while the panel waited, and is gone with the answer
+        assert len(while_waiting) == 1 and while_waiting[0].endswith(".part")
+        assert list(paths.incoming_dir.iterdir()) == []
+        assert ids(paths) == before and actions(paths) == [] and deps.writer.entries() == []
+        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == PDF
+        assert f"POST {PANEL}{path} 408 " in caplog.text
+        assert "Traceback" not in caplog.text and "Unexpected error" not in caplog.text
+
+    @pytest.mark.parametrize("path", ["/new", "/d/download-a1b2/file"])
+    async def test_before_its_first_byte(self, deps, paths, path):
+        from pdftunnel.panel import create_panel_app
+
+        deps.body_seconds = 0.05
+        cookie, _ = self.session_of(deps)
+        status, headers, _ = await answer_of(
+            create_panel_app(deps), upload_scope(path, cookie), never
+        )
+        assert status == 408 and headers["connection"] == "close"
+        assert list(paths.incoming_dir.iterdir()) == []
+
+    async def test_in_english(self, deps, paths):
+        from pdftunnel.panel import create_panel_app
+
+        deps.body_seconds = 0.05
+        cookie, _ = self.session_of(deps)
+        scope = upload_scope("/new", f"{cookie}; lang=en")
+        _, _, page = await answer_of(create_panel_app(deps), scope, never)
+        assert "The upload stopped arriving and was not stored. Try again." in page
+
+    async def test_slow_but_arriving_is_stored(self, deps, paths):
+        """A phone on a weak network: every piece late, none too late. The time is counted
+        between two pieces, so the whole upload may take as long as it takes."""
+        from pdftunnel.panel import create_panel_app
+
+        deps.body_seconds = 0.15
+        cookie, token = self.session_of(deps)
+        content = b"%PDF-" + b"slow " * 60
+        body = raw_body([*self.fields(token, "/new"), ("file", "slow.pdf", content)])
+        size = len(body) // 8 + 1
+        messages = [
+            {"type": "http.request", "body": body[at : at + size], "more_body": True}
+            for at in range(0, len(body), size)
+        ]
+        messages.append({"type": "http.request", "body": b"", "more_body": False})
+        pieces = len(messages)
+
+        async def receive() -> dict[str, Any]:
+            if not messages:
+                return await never()
+            await asyncio.sleep(0.03)
+            return messages.pop(0)
+
+        before = ids(paths)
+        started = time.monotonic()
+        status, headers, _ = await answer_of(
+            create_panel_app(deps), upload_scope("/new", cookie), receive
+        )
+        # Longer as a whole than the time allowed between two pieces
+        assert pieces >= 8 and time.monotonic() - started > 0.2
+        assert status == 303 and "connection" not in headers
+        (doc_id,) = new_ids(paths, before)
+        assert (paths.routes_dir / doc_id / "slow.pdf").read_bytes() == content
+        assert list(paths.incoming_dir.iterdir()) == []
 
 
 class TestWhatTheThirdReviewFound:

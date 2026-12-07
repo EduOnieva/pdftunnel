@@ -132,6 +132,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.file": "Choose a PDF file.",
         "panel.error.not_pdf": "This is not a PDF.",
         "panel.error.too_big": "The file is larger than {megabytes} MB.",
+        "panel.error.stalled": "The upload stopped arriving and was not stored. Try again.",
         "panel.error.store": "The file could not be stored on the server. Nothing was changed.",
         "panel.error.title": "A title of 1 to 120 characters, on one line.",
         "panel.error.host": "Choose one of the public names.",
@@ -285,6 +286,9 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.file": "Elige un archivo PDF.",
         "panel.error.not_pdf": "Esto no es un PDF.",
         "panel.error.too_big": "El archivo pesa más de {megabytes} MB.",
+        "panel.error.stalled": (
+            "La subida se ha quedado a medias y no se ha guardado. Inténtalo de nuevo."
+        ),
         "panel.error.store": (
             "No se ha podido guardar el archivo en el servidor. No ha cambiado nada."
         ),
