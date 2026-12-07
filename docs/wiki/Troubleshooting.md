@@ -159,6 +159,12 @@ The form was opened before the last sign-in, or in another browser. Open the pag
 The file is over `panel.upload_max_mb`, or the proxy in front has its own limit for the size
 of a request: it must be above that number.
 
+**"The upload stopped arriving and was not stored"**
+No byte of the upload came for 60 seconds: the phone lost its network, or the browser was put
+away. Nothing was stored; upload the file again. A slow upload that keeps arriving is never
+ended by the panel. A proxy in front may have a shorter limit of its own, and then answers
+with its own page.
+
 **"The file could not be stored on the server"**
 The disk is full, or `routes/` cannot be written. Nothing was changed; the panel's log has
 one line with the reason.

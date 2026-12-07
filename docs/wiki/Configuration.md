@@ -129,8 +129,8 @@ pinned: "2026-12-06T19:00:00Z"
 | `path` | yes | The address under that host. Starts with `/`; no `..`, `.`, empty parts, `?`, `#` or control characters. `/healthz`, `/api`, `/_pdftunnel` and anything under them are reserved |
 | `file` | one of the two | A file in this folder: a plain name, no slash, no dot at the start |
 | `dir` | one of the two | A folder in this folder: a **folder document**. Every regular file in it is served at `path` + its name, sub-folders included; dotfiles never |
-| `listing` | | Folder documents only. `true`: the folder's own address answers a list of its files |
-| `filename` | | The name the reader sees and saves. Default: the file's own name |
+| `listing` | | Folder documents only. `true`: the folder's own address answers a list of its files and folders. Each folder inside has a list of its own at its address (`/docs/manuals/`, with the slash), with a link back up |
+| `filename` | | The name the reader sees and saves. Default: the name that was asked, which is `file` as it is written, or the last part of the address under a folder document |
 | `disposition` | | `inline` (default): the browser opens it. `attachment`: the browser saves it |
 | `title` | | The label in the panel and on the list page, 1 to 120 characters. Default: `filename`, then the file's name; for a folder document its address |
 | `description` | | One line of up to 200 characters, under the title on the list page |
@@ -150,7 +150,10 @@ Notes:
   there, and nothing has to be reloaded when it arrives. `check-config`, `list` and the status
   API say that it is missing.
 - **Links made by hand** are followed only inside the document's own folder, and never to a
-  dotfile or to `route.yaml`.
+  dotfile or to `route.yaml`. The reader saves the name that was asked, not the name of the
+  file the link leads to: with `now.pdf -> v2.pdf`, a reader of `now.pdf` saves `now.pdf`.
+  The content type goes by the file that is sent. A link to a folder is listed only when it
+  leads to another folder inside the document's folder of files.
 - **The panel rewrites the file** when it saves a document: comments in a hand-made
   `route.yaml` are lost then.
 - **`X-Robots-Tag: noindex`** is a request to search engines to leave a document out. It is

@@ -101,7 +101,8 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
   file that reached pdftunnel. With Cloudflare's cache on, repeated views within
   `cache.max_age` are answered by Cloudflare and are not counted.
 - `exists` is `false` when the file or folder is missing; `size` and `modified` are then
-  `null`. A folder document has `files`, the number of files a listing would show, and its
+  `null`. A folder document has `files`, the number of files the listing of its own address
+  shows (the folders inside it are not counted), and its
   `size` and `modified` are `null`.
 - `error` is the problem of a broken document. When its `route.yaml` could not be read at all,
   only `id`, `requests` and `error` are known; the other fields are `null`.

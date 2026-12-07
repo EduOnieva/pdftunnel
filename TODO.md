@@ -20,3 +20,6 @@ the changelog.
   owner's own fonts; recoloured icons; more than one list page per host name.
 - A list of audiences for Cloudflare Access. `access.audience` holds one value, so every host
   name with `access: true` documents must be under the same Access application.
+- A time limit for a connection that is opened and never sends its request. The server
+  library has none; the panel only ends a request whose body stops arriving. What stands in
+  front ends the other wait.

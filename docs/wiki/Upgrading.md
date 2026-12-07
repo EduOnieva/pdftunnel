@@ -31,6 +31,8 @@ to stay.
 | edits within 2 seconds | documents within 2 seconds; `config.yaml` and `pages.yaml` in 2 to 4 |
 | a route's counter, by its path | a document's counter, by its id |
 | `/api/status` lists `routes` | it lists `documents` ([[API]]) |
+| sub-folders of a folder route: served, on no page | with `listing: true` each has a page of its own, and a row in the listing above it |
+| behind a link made by hand, the reader saved the name of the file it leads to | the reader saves the name that was asked |
 
 ## The steps
 

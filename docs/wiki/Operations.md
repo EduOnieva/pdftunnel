@@ -3,7 +3,8 @@
 ## Replacing a file
 
 **In the panel:** open the document, choose the new file. The old one goes to the trash and
-the address never answers "not found" in between.
+the address never answers "not found" in between. The panel replaces a file that is stored
+under a PDF's name; another kind of file, in a document made by hand, is replaced by hand.
 
 **By hand:** do not copy the new version over the old one. A tool that writes in place (`cp`,
 git) leaves a moment in which the file is cut short, and an answer from that moment can be
@@ -49,7 +50,7 @@ What to search for:
 | `routes/<name> is not a document` | A folder whose name is not an id: it must look like `price-list-k3f9` |
 | `pages.yaml` | Every problem with a list page starts with the file's name |
 | `config.yaml not reloaded` | A broken edit; the last good configuration is in use |
-| `Documents reloaded` | What is served after a change in `routes/` |
+| `Documents reloaded` | What is served after a change in `routes/`. A file that was only touched, or an edit that changes no setting (a comment), is read again and says nothing |
 
 The panel's container logs its requests the same way, and every action as one JSON line
 ([[The panel]]). The compose file rotates both logs at three files of 10 MB.

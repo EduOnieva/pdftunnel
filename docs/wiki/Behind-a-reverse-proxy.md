@@ -28,6 +28,11 @@ public keys; without a way out that document answers `403`.
 For the panel, a third: a limit that the proxy puts on the size of a request must be above
 `panel.upload_max_mb`.
 
+One thing is left to what stands in front: a connection that is opened and never sends its
+request. Neither process ends such a wait by itself. Once a request is there, they do: the
+public side reads no body at all, and the panel ends a request whose body stops arriving for
+60 seconds.
+
 ## An example with Caddy
 
 Tried on 6 December 2026 with the image `caddy:2` and Caddy's own test certificate: the

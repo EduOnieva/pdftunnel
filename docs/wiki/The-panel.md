@@ -91,6 +91,9 @@ The settings of a document:
 - An upload is read as it arrives and written straight to disk: it is never held in memory.
   A file that is not a PDF is refused at its first bytes, one that is too big at the byte that
   passes the limit, and a mistake in a text field before the file is read.
+- An upload that stops arriving is ended: when no byte comes for 60 seconds, the panel answers
+  `408`, closes the connection and removes what had arrived. A slow upload that keeps arriving
+  is never cut.
 - A new document is there for visitors within 2 seconds.
 - After a file was replaced, the page says how long Cloudflare may still show the old one.
 - The number of **opens** is the number of requests for the whole file that reached pdftunnel.
@@ -104,6 +107,11 @@ What the panel does not edit:
 
 - **Folder documents** (`dir:`): shown, marked "made by hand". They can be switched on and
   off and deleted; they are made and filled by hand.
+- **A file that is not a PDF:** a document made by hand may name any file
+  (`file: notes.txt`). Its settings can be changed in the panel, but its file is replaced by
+  hand: the panel only takes PDFs, a replacement keeps the name the file is stored under, and
+  that name decides the content type. A name that ends in `.pdf`, in any case, is replaced in
+  the panel like every other.
 - **Broken documents:** shown with the problem in plain words. The only button moves them to
   the trash.
 - **`access: true`:** shown with a mark; the panel keeps the value. It is set by hand in

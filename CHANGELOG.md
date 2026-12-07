@@ -77,6 +77,18 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   (`scrypt:n=65536,r=8,p=1:<salt>:<hash>`, one word): it asks twice at a silent prompt, or
   reads one line from a pipe. Give it to the panel through `FILE__PANEL_PASSWORD_HASH`.
 - `check-config` says what `admin` would refuse to start with.
+- The panel ends a request whose body stops arriving: a small form must be whole within 60
+  seconds, and an upload may not pause longer than that between two pieces. The answer is
+  `408`, the connection is closed and the part file is removed. The server below has no limit
+  of its own for a body. A slow upload that keeps arriving is never cut.
+- The panel replaces a document's file only when it is stored under a PDF's name. A document
+  made by hand may name any file (`file: notes.txt`); a replacement keeps the stored name, and
+  the name decides the content type. Such a file is replaced by hand, and its page says so.
+- A folder inside a folder document has a listing of its own when the document has
+  `listing: true`: a row in the listing above it, and a page at its own address
+  (`/docs/manuals/`) with a link back up. In 1.x its files were served and no page showed
+  them. The rules for a file hold for the folder: no dot name, no way out of the document's
+  folder through a link.
 - Pinned cards: in the panel a document that is on a list page can be pinned to its top, up to
   three per page. Pinned cards come first, the one pinned last on top, with a small "Pinned"
   mark; the others follow in the page's order. The pin is the key `pinned` in `route.yaml`.
@@ -96,6 +108,9 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
 - A changed `config.yaml` or `site/pages.yaml` is read once two checks in a row see the same
   file, so a tool that replaces the file in steps is never read half-way. An edit arrives in 2
   to 4 seconds.
+- A file that was only touched (`touch`, `chmod`, a backup that links it), or an edit that
+  changes no setting (a comment), is read again and no longer logged as a reload: the log
+  says `reloaded` only when something new is in use.
 - Every answer carries `Cache-Control`: "not found", `405`, `416` and errors `no-store`, the
   stylesheets `no-cache` with `304` answers, a folder listing behind Access `private, no-store`.
 - Only `GET` and `HEAD` are answered, by the server itself; `HEAD` works wherever `GET` does,
@@ -112,6 +127,9 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   line break in a `path` is now a broken document.
 - An address that no part of the application takes gets the same plain "Not found" as every
   other one; in 1.x a request target that was not a path got FastAPI's JSON answer.
+- The name a reader saves, for a document without `filename`, is the name that was asked. In
+  1.x a link made by hand (`now.pdf -> v2.pdf`) gave the name of the file it leads to,
+  `v2.pdf`: a name the owner never published.
 
 ### Fixed
 - Every published image is built without the layer cache. An image published by a push could
@@ -130,6 +148,9 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   `check-config` with a traceback, and an edit like that stopped the hot reload for good.
 - The hot reload goes on after an error that nothing expected, and the counters are saved at
   the stop whatever happened before.
+- A `config.yaml` replaced by a file with the same time and size (`cp -p`, or a prepared file
+  moved into place) is read again: the file's change time is looked at too. The same holds for
+  `site/pages.yaml` and every `route.yaml`.
 
 ## 1.1 - 2026-11-03
 
