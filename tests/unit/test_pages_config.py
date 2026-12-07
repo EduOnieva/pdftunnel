@@ -19,6 +19,7 @@ from pdftunnel.config.pages import (
 from pdftunnel.config.schema import Config, Language
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import site_picture
+from tests.conftest import replace_keeping_time_and_size, touch_change_time
 
 HOST = "docs.example.com"
 OTHER = "other.example.org"
@@ -288,6 +289,45 @@ class TestSitePages:
             assert len(pages.pages) == 2  # every page stays
         finally:
             paths.pages_file.chmod(0o644)
+
+    def test_replaced_by_a_file_of_the_same_time_and_size(self, tmp_path):
+        paths = _paths(tmp_path)
+        paths.pages_file.write_text(GOOD)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
+        pages.load(CONFIG)
+        replace_keeping_time_and_size(paths.pages_file, GOOD.replace("Guides", "Manual"))
+        assert not pages.poll(CONFIG)
+        assert pages.poll(CONFIG)
+        assert pages.pages[HOST].title == "Manual"
+
+    def test_touched_or_edited_without_a_new_setting_says_nothing(self, tmp_path, caplog):
+        paths = _paths(tmp_path)
+        paths.pages_file.write_text(ONE_BROKEN)
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
+        pages.load(CONFIG)
+        in_use, problems = pages.pages, pages.problems()
+        caplog.clear()  # what the start said about the broken block
+        with caplog.at_level(logging.INFO):
+            touch_change_time(paths.pages_file)
+            pages.poll(CONFIG)
+            pages.poll(CONFIG)
+            _write(paths.pages_file, ONE_BROKEN + "# a comment\n")
+            pages.poll(CONFIG)
+            pages.poll(CONFIG)
+        assert pages.pages == in_use and pages.problems() == problems
+        assert caplog.text == ""  # not the line "List pages:", not the problem once more
+
+    def test_a_file_that_stays_unreadable_as_yaml_says_it_once(self, tmp_path, caplog):
+        paths = _paths(tmp_path)
+        paths.pages_file.write_text("docs.example.com: [")
+        pages = SitePages(paths.pages_file, paths.site_dir, site_picture)
+        with caplog.at_level(logging.INFO):
+            pages.load(CONFIG)
+            said = caplog.text
+            touch_change_time(paths.pages_file)
+            pages.poll(CONFIG)
+            pages.poll(CONFIG)
+        assert "List pages: 0 working, 1 broken" in said and caplog.text == said
 
     def test_a_broken_edit_keeps_the_last_good_page(self, tmp_path, caplog):
         paths = _paths(tmp_path)

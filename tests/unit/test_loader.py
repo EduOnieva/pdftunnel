@@ -17,6 +17,7 @@ from pdftunnel.config.loader import (
 )
 from pdftunnel.config.schema import Config
 from pdftunnel.paths import ConfigPaths
+from tests.conftest import replace_keeping_time_and_size, touch_change_time
 
 VALID = """
 hosts:
@@ -200,7 +201,7 @@ class TestSettledFile:
             assert not settled.changed()
         assert settled.changed()
 
-    def test_gone_for_one_check_changes_nothing(self, tmp_path):
+    def test_gone_for_one_check_is_never_read_as_gone(self, tmp_path):
         file = tmp_path / "f.yaml"
         file.write_text("a")
         settled = SettledFile(file)
@@ -208,8 +209,31 @@ class TestSettledFile:
         assert not settled.changed()
         file.write_text("a")
         os.utime(file, ns=(0, settled._in_use[0]))  # type: ignore[index]
-        assert not settled.changed()  # back as it was: nothing to read
+        # Back with the time and the size it had, it is still another file: it is read once
+        # it has settled, like every change. The check without it was never taken
         assert not settled.changed()
+        assert settled.changed()
+        assert not settled.changed()
+
+    @pytest.mark.parametrize("in_place", [False, True])
+    def test_replaced_by_a_file_of_the_same_time_and_size(self, tmp_path, in_place):
+        """`cp -p`, or a prepared file moved into place. The time and the size say nothing;
+        the change time, which no tool can set, does."""
+        file = tmp_path / "f.yaml"
+        file.write_text("one")
+        settled = SettledFile(file)
+        assert not settled.changed()
+        replace_keeping_time_and_size(file, "two", in_place=in_place)
+        assert not settled.changed()  # first sight: wait
+        assert settled.changed()
+        assert not settled.changed()
+
+    def test_a_file_nobody_touched_is_never_taken(self, tmp_path):
+        file = tmp_path / "f.yaml"
+        file.write_text("one")
+        settled = SettledFile(file)
+        assert file.read_text() == "one"  # reading it changes nothing a check looks at
+        assert not settled.changed() and not settled.changed()
 
     def test_gone_at_two_checks_is_taken(self, tmp_path):
         file = tmp_path / "f.yaml"
@@ -241,6 +265,15 @@ class TestWatcher:
         assert watcher.config.hosts == ["docs.example.com"] and seen
         assert watcher.last_error is None
 
+    def test_replaced_by_a_file_of_the_same_time_and_size(self, tmp_path):
+        paths = ConfigPaths(tmp_path)
+        paths.config_file.write_text("hosts: [docs.example.com]\n")
+        watcher = ConfigWatcher(paths, load_config(paths))
+        replace_keeping_time_and_size(paths.config_file, "hosts: [docs.example.org]\n")
+        assert not watcher.poll()
+        assert watcher.poll()
+        assert watcher.config.hosts == ["docs.example.org"]
+
     @pytest.mark.parametrize("cut", ["", "hosts:\n  - docs.exam", "hosts: [docs"])
     def test_missing_empty_or_cut_at_one_check_changes_nothing(self, tmp_path, cut):
         paths = ConfigPaths(tmp_path)
@@ -250,10 +283,43 @@ class TestWatcher:
         assert not watcher.poll()
         _write(paths.config_file, cut)
         assert not watcher.poll()
-        _write(paths.config_file, VALID + "# edited\n")
+        _write(paths.config_file, VALID.replace("language: es", "language: en"))
         assert not watcher.poll()
         assert watcher.poll()
         assert len(watcher.config.hosts) == 2 and watcher.last_error is None
+        assert watcher.config.site.language.value == "en"
+
+    def test_touched_or_edited_without_a_new_setting_says_nothing(self, tmp_path, caplog):
+        """A chmod, a chown or a backup that links the file moves its change time; an edit may
+        change a comment only. The file is read again, and nothing is taken or logged."""
+        paths = ConfigPaths(tmp_path)
+        paths.config_file.write_text(VALID)
+        seen: list[Config] = []
+        watcher = ConfigWatcher(paths, load_config(paths), on_change=seen.append)
+        in_use = watcher.config
+        with caplog.at_level(logging.INFO):
+            touch_change_time(paths.config_file)
+            assert not watcher.poll() and not watcher.poll() and not watcher.poll()
+            _write(paths.config_file, VALID + "# a comment\n")
+            assert not watcher.poll() and not watcher.poll() and not watcher.poll()
+        assert watcher.config is in_use and seen == [] and watcher.last_error is None
+        assert "reloaded" not in caplog.text
+
+    def test_a_repair_back_to_what_is_in_use_is_said(self, tmp_path, caplog):
+        """After a broken edit the log must say that the file is good again, also when the
+        repair is the very file that is in use."""
+        paths = ConfigPaths(tmp_path)
+        paths.config_file.write_text(VALID)
+        watcher = ConfigWatcher(paths, load_config(paths))
+        _write(paths.config_file, "hosts: [https://nope]\n")
+        assert not watcher.poll() and not watcher.poll()
+        broken = watcher.last_error
+        assert broken is not None
+        _write(paths.config_file, VALID)
+        with caplog.at_level(logging.INFO):
+            assert not watcher.poll()
+            assert watcher.poll()
+        assert watcher.last_error is None and "valid again" in caplog.text
 
     def test_broken_edit_keeps_the_previous_config(self, tmp_path, caplog):
         paths = ConfigPaths(tmp_path)

@@ -1,3 +1,6 @@
+import os
+import stat
+import time
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +33,38 @@ def write_document(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     return folder
+
+
+def replace_keeping_time_and_size(file: Path, text: str, *, in_place: bool = False) -> None:
+    """Other contents under `file`, with the modification time and the size it had: what
+    `cp -p` leaves, or a prepared file that is moved into place."""
+    old = file.stat()
+    data = text.encode("utf-8")
+    assert len(data) == old.st_size, "the new contents must have the old size"
+    # The change time is the kernel's own clock, and on many systems it moves in steps of a few
+    # milliseconds: a file changed twice within one step would show the same one
+    time.sleep(0.05)
+    if in_place:
+        file.write_bytes(data)
+    else:
+        prepared = file.with_name(f"{file.name}.new")
+        prepared.write_bytes(data)
+        os.utime(prepared, ns=(old.st_atime_ns, old.st_mtime_ns))
+        prepared.replace(file)
+    os.utime(file, ns=(old.st_atime_ns, old.st_mtime_ns))
+    now = file.stat()
+    assert (now.st_mtime_ns, now.st_size) == (old.st_mtime_ns, old.st_size)
+
+
+def touch_change_time(file: Path) -> None:
+    """Move a file's change time and nothing else, as a chmod, a chown or a backup that makes
+    a hard link does. Its contents, its size and its modification time stay."""
+    before = file.stat()
+    time.sleep(0.05)  # the kernel's clock for it moves in steps
+    file.chmod(stat.S_IMODE(before.st_mode))
+    after = file.stat()
+    assert after.st_ctime_ns != before.st_ctime_ns
+    assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
 
 
 def get_entry(documents: Documents, doc_id: str) -> Entry:

@@ -5,7 +5,15 @@ import pytest
 
 from pdftunnel.config.schema import AccessConfig, Config
 from pdftunnel.store import ID_PATTERN, Documents, DocumentStore, read_document
-from tests.conftest import HOST, OTHER, PDF, get_entry, write_document
+from tests.conftest import (
+    HOST,
+    OTHER,
+    PDF,
+    get_entry,
+    replace_keeping_time_and_size,
+    touch_change_time,
+    write_document,
+)
 
 CONFIG = Config(hosts=[HOST, OTHER], access=AccessConfig(team_domain="t", audience="aud"))
 GOOD = f"host: {HOST}\npath: /good\nfile: a.pdf\n"
@@ -273,6 +281,48 @@ class TestScan:
         folder.rmdir()
         assert store.scan()
         assert store.resolve(CONFIG).get("new-n3w1") is None
+
+    @pytest.mark.parametrize("in_place", [False, True])
+    def test_replaced_by_a_file_of_the_same_time_and_size(self, paths, in_place):
+        """`cp -p`, or a prepared route.yaml moved into place: the time and the size say
+        nothing, and the document was not read again. The change time tells."""
+        folder = write_document(
+            paths, "same-s4m3", {"host": HOST, "path": "/one", "file": "a.pdf"}, {"a.pdf": PDF}
+        )
+        store = DocumentStore(paths.routes_dir)
+        store.scan()
+        before = get_entry(store.resolve(CONFIG), "same-s4m3").document
+        assert before is not None and before.path == "/one"
+        text = (folder / "route.yaml").read_text(encoding="utf-8").replace("/one", "/two")
+        replace_keeping_time_and_size(folder / "route.yaml", text, in_place=in_place)
+        assert store.scan()
+        after = get_entry(store.resolve(CONFIG), "same-s4m3").document
+        assert after is not None and after.path == "/two"
+        assert not store.scan()
+
+    def test_touched_and_not_changed_is_read_again_and_is_no_change(self, paths, monkeypatch):
+        """A chmod, a chown, a backup that links the file: its change time moves. It is read
+        again, and with nothing new in it there is nothing to reload or to say."""
+        store = DocumentStore(paths.routes_dir)
+        store.scan()
+        before = store.resolve(CONFIG)
+        read: list[str] = []
+        original = read_document
+
+        def spy(folder):
+            read.append(folder.name)
+            return original(folder)
+
+        monkeypatch.setattr("pdftunnel.store.read_document", spy)
+        touch_change_time(paths.routes_dir / "secret-x9y8" / "route.yaml")
+        assert not store.scan()
+        assert read == ["secret-x9y8"] and store.resolve(CONFIG) == before
+        assert not store.scan() and read == ["secret-x9y8"]  # and not once more
+        # A broken one that is touched stays the same broken one
+        folder = write_document(paths, "broken-b4d1", "host: [")
+        assert store.scan()
+        touch_change_time(folder / "route.yaml")
+        assert not store.scan()
 
     def test_only_changed_documents_are_read_again(self, paths, monkeypatch):
         store = DocumentStore(paths.routes_dir)

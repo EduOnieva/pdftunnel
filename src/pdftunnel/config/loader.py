@@ -179,12 +179,16 @@ def dump_config(config: Config) -> str:
     return yaml.safe_dump(config.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
 
 
-def file_signature(path: Path) -> tuple[int, int] | None:
+def file_signature(path: Path) -> tuple[int, int, int] | None:
+    """What tells one state of a file from the next without reading it. The change time is
+    part of it: the system sets it at every write and at a rename, and no tool can set it
+    back, so a file replaced by one with the same time and size still reads as another. Not
+    the inode number: on some network file systems it is not the same at every look."""
     try:
         stat = path.stat()
     except OSError:
         return None
-    return stat.st_mtime_ns, stat.st_size
+    return stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
 
 
 class SettledFile:
@@ -255,6 +259,10 @@ class ConfigWatcher:
             if message != self._last_error:
                 log.error("config.yaml not reloaded, keeping the previous one: %s", message)
             self._last_error = message
+            return False
+        if self._last_error is None and config == self._config:
+            # Touched, not changed: a chmod, a chown or a backup that links the file moves its
+            # change time. It was read again, and there is nothing to take or to say
             return False
         if self._last_error is not None:
             log.info("config.yaml is valid again")

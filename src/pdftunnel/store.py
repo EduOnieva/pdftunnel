@@ -1,8 +1,9 @@
 """The documents under `routes/`: one folder each, read, checked and watched.
 
 A broken document is reported and left out; it never hides another one. Each `route.yaml` is
-read again only when its signature changed. What depends on `config.yaml` (the host names, the
-Access settings) is checked again on every `resolve`, without reading a file.
+read again only when its signature changed, and it counts as changed only when what was read
+is new. What depends on `config.yaml` (the host names, the Access settings) is checked again on
+every `resolve`, without reading a file.
 """
 
 import logging
@@ -25,7 +26,7 @@ READABLE_LONGEST = 40
 
 # What a folder looked like at the last scan: the signature of its route.yaml, or "link" for a
 # folder that is a symbolic link
-_Signature = tuple[int, int] | str | None
+_Signature = tuple[int, int, int] | str | None
 _Parsed = Document | str
 
 
@@ -167,12 +168,15 @@ class DocumentStore:
             if previous is not None and previous[0] == signature:
                 seen[doc_id] = previous
                 continue
-            changed = True
             if signature == "link":
                 parsed: _Parsed = "the folder is a symbolic link; a document needs a real folder"
             else:
                 parsed = read_document(self._dir / doc_id)
             seen[doc_id] = (signature, parsed)
+            # Read again, and only a change if what was read is new: a chmod, a chown or a
+            # backup that links the file moves its change time and nothing else
+            if previous is None or previous[1] != parsed:
+                changed = True
         self._seen = seen
         return changed
 

@@ -283,6 +283,8 @@ class SitePages:
         if not self._file.changed():
             return False
         blocks, problem = read_pages_file(self._path)
+        if problem == self._file_problem and (blocks is None or blocks == self._blocks):
+            return True  # touched, not changed (a chmod, a chown): nothing to take or to say
         self._file_problem = problem
         if blocks is not None:
             self._blocks = blocks
