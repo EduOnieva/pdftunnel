@@ -90,7 +90,7 @@ Release workflow publishes images on pushes to `main` and `develop` and on tags:
 | push to `develop` | `develop` |
 | push to `main` | `latest` |
 | tag `vX.Y` | `X.Y` and `X` |
-| every Monday, and on demand | `latest`, `X.Y` and `X` rebuilt from `main` |
+| every Tuesday at 04:23 UTC, and on demand | `latest`, `X.Y` and `X` rebuilt from `main` |
 
 Every published image is built without the layer cache, so it has the Alpine packages of
 that day. Images go to Docker Hub and GHCR for amd64 and arm64, with provenance and an SBOM. The

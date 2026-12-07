@@ -14,7 +14,7 @@ the running container:
     image: eduonieva/pdftunnel:1.1
 ```
 
-Said plainly: once 2.0 is released, the tag `1.1` is no longer rebuilt on Mondays, because
+Said plainly: once 2.0 is released, the tag `1.1` is no longer rebuilt on Tuesdays, because
 the rebuild follows `main`. A container that stays on `1.1` keeps the cloudflared and the
 Alpine packages of its last build. Pinning is a place to stand while you upgrade, not a place
 to stay.

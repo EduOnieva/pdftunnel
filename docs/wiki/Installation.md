@@ -180,12 +180,12 @@ with `http://` and the port.
 | `develop` | the `develop` branch, where changes land first |
 
 `docker compose pull && docker compose up -d` updates. The release tags are rebuilt every
-Monday from the same code, so fixes in the Python base image and the Alpine packages arrive
-without a new version, and so does cloudflared: every build copies the newest release from
-Cloudflare's own image. To pick a release up before Monday, open the repository's *Actions*
-tab, choose *Release*, *Run workflow* on `main`, wait a few minutes and `pull`. The first line
-of the log and `/api/status` name the cloudflared version in use. Images are published for
-amd64 and arm64, on Docker Hub (`eduonieva/pdftunnel`) and GHCR
+Tuesday (04:23 UTC) from the same code, so fixes in the Python base image and the Alpine
+packages arrive without a new version, and so does cloudflared: every build copies the newest
+release from Cloudflare's own image. To pick a release up before Tuesday, open the
+repository's *Actions* tab, choose *Release*, *Run workflow* on `main`, wait a few minutes and
+`pull`. The first line of the log and `/api/status` name the cloudflared version in use.
+Images are published for amd64 and arm64, on Docker Hub (`eduonieva/pdftunnel`) and GHCR
 (`ghcr.io/eduonieva/pdftunnel`), with provenance and an SBOM.
 
 The tag `1.1` is no longer rebuilt once 2.0 is released: the rebuild follows `main`. A

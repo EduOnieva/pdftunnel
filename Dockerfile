@@ -14,7 +14,7 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-editable
 
 # The static cloudflared binary, from the image Cloudflare publishes. `latest` on purpose: every
-# build (each push, the Monday rebuild, a manual run of the Release workflow) bundles the newest
+# build (each push, the Tuesday rebuild, a manual run of the Release workflow) bundles the newest
 # cloudflared, which the startup log and /api/status report
 FROM cloudflare/cloudflared:latest AS cloudflared
 

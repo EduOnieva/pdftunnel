@@ -229,7 +229,7 @@ Home Assistant.
   branches: `latest` is `main`, which moves at releases; `2.0` pins a release and `2` its
   newest; `develop` is the `develop` branch. On Docker Hub (`eduonieva/pdftunnel`) and GHCR
   (`ghcr.io/eduonieva/pdftunnel`), for amd64 and arm64. The release tags are rebuilt every
-  Monday from the same code, so fixes in the base image arrive with a `pull`, and so does
+  Tuesday from the same code, so fixes in the base image arrive with a `pull`, and so does
   the newest cloudflared.
 - **CLI.** `docker exec pdftunnel pdftunnel check-config | list | print-config |
   print-example-config | print-example-pages | token | healthcheck`, and on their own

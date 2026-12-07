@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- The weekly rebuild of the release tags runs on Tuesdays at 04:23 UTC; it was on Mondays.
+
 ## 2.0 - 2026-12-07
 
 A breaking release. A 1.x `/config` folder does not start under it: `pdftunnel migrate`
