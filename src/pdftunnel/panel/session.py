@@ -10,6 +10,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
 from collections.abc import Callable
@@ -41,16 +42,29 @@ def load_secret_key(path: Path) -> bytes:
     return data
 
 
+def _flush(path: Path) -> None:
+    """Bring a file, or a folder's list of names, to the disk."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _create(path: Path) -> bytes:
     key = secrets.token_bytes(KEY_BYTES)
-    # Written under a temporary name and renamed, and never readable by anyone else
+    # Written under a temporary name and renamed, and never readable by anyone else. Flushed
+    # before the rename: without it a power cut at the first start can leave the name with an
+    # empty file behind it, and the panel then refuses to start until someone deletes it
     tmp = path.with_name(f"{path.name}.tmp")
     try:
         tmp.unlink(missing_ok=True)
         tmp.touch(mode=0o600)
         tmp.chmod(0o600)
         tmp.write_bytes(key)
+        _flush(tmp)
         tmp.replace(path)
+        _flush(path.parent)
     except OSError as exc:
         raise SecretKeyError(f"cannot write panel/{path.name}: {exc.strerror or exc}") from exc
     return key

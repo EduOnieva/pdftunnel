@@ -157,6 +157,33 @@ class TestSecretKey:
         assert load_secret_key(file) == key
         assert sorted(p.name for p in tmp_path.iterdir()) == ["secret.key"]  # no .tmp left
 
+    def test_on_the_disk_before_it_has_its_name(self, tmp_path, monkeypatch):
+        """Renamed without a flush, a power cut at the first start could leave the name with
+        an empty file behind it: a panel that refuses to start until someone deletes it."""
+        file = tmp_path / "secret.key"
+        flushed: list[tuple[object, bool]] = []
+        real = os.fsync
+
+        def spy(fd: int) -> None:
+            info = os.fstat(fd)
+            what = "folder" if stat.S_ISDIR(info.st_mode) else info.st_size
+            flushed.append((what, file.exists()))
+            real(fd)
+
+        monkeypatch.setattr(os, "fsync", spy)
+        load_secret_key(file)
+        # The 32 bytes while the name is not there yet, then the folder that holds the name
+        assert flushed == [(32, False), ("folder", True)]
+
+    def test_a_disk_that_refuses_the_flush(self, tmp_path, monkeypatch):
+        def refuse(_fd: int) -> None:
+            raise OSError(5, "Input/output error")
+
+        monkeypatch.setattr(os, "fsync", refuse)
+        with pytest.raises(SecretKeyError, match=r"cannot write panel/secret\.key"):
+            load_secret_key(tmp_path / "secret.key")
+        assert not (tmp_path / "secret.key").exists()  # never a key that may not be whole
+
     def test_a_leftover_temporary_file_does_not_widen_the_mode(self, tmp_path):
         (tmp_path / "secret.key.tmp").write_bytes(b"old")
         (tmp_path / "secret.key.tmp").chmod(0o644)
