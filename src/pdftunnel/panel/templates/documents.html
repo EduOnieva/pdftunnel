@@ -8,9 +8,12 @@
   <h2>{{ group.name }}{% if group.page %} <a class="small" href="{{ group.page }}" target="_blank" rel="noopener noreferrer">{{ words["panel.documents.list_page"] }}</a>{% endif %}</h2>
   <ul class="documents">
     {% for row in group.rows %}
-    <li class="card">
-      <a class="name" href="/d/{{ row.id }}">{{ row.label }}</a>
-      <span class="state {{ row.state }}">{{ words["panel.state." ~ row.state] }}</span>
+    {# The whole card opens the document: the title's link is stretched over it #}
+    <li class="card row">
+      <span class="head">
+        <a class="name" href="/d/{{ row.id }}">{{ row.label }}</a>
+        <span class="state {{ row.state }}">{{ words["panel.state." ~ row.state] }}</span>
+      </span>
       {% if row.link %}
       <span class="link">{{ row.link }}</span>
       {% endif %}
@@ -23,6 +26,9 @@
         {% if row.date %}<span>{{ row.date }}</span>{% endif %}
         <span>{{ words["panel.opens"] }}: {{ row.opens }}</span>
       </span>
+      {% if row.link and row.state != "broken" %}
+      <button type="button" class="copy" data-copy-value="{{ row.link }}" data-copied="{{ words["panel.document.copied"] }}" hidden>{{ words["panel.document.copy"] }}</button>
+      {% endif %}
     </li>
     {% endfor %}
   </ul>

@@ -221,6 +221,156 @@ class TestDocuments:
         assert "style=" not in html and "onclick" not in html  # the CSP allows neither
 
 
+class TestTheMenu:
+    """Two rows on every width: the name with a quiet sign-out, and four tabs. In its first
+    shape it was links and a button mixed, in three lines on a phone."""
+
+    @pytest.mark.parametrize(
+        ("path", "tab"),
+        [
+            ("/", "Documents"),
+            ("/d/download-a1b2", "Documents"),
+            ("/new", "New"),
+            ("/trash", "Trash"),
+            ("/log", "Log"),
+        ],
+    )
+    async def test_the_open_page_is_marked(self, signed, path, tab):
+        html = (await signed.get(path, params={"lang": "en"})).text
+        html = html[html.index('<nav class="tabs">') : html.index("</nav>")]
+        tabs = re.findall(r'<a href="(/[a-z]*)"( aria-current="page")?>([^<]+)</a>', html)
+        assert [(address, words) for address, _, words in tabs] == [
+            ("/", "Documents"),
+            ("/new", "New"),
+            ("/trash", "Trash"),
+            ("/log", "Log"),
+        ]
+        assert [words for _, current, words in tabs if current] == [tab]
+
+    async def test_sign_out_is_a_form_and_not_a_tab(self, signed):
+        html = (await signed.get("/")).text
+        menu = html[html.index('<nav class="tabs">') : html.index("</nav>")]
+        assert "<form" not in menu and "<button" not in menu
+        assert '<form method="post" action="/logout">' in html
+        assert '<button type="submit" class="quiet">Cerrar sesión</button>' in html
+        assert ">Nuevo</a>" in menu and "Nuevo documento" not in menu
+
+    async def test_no_menu_without_a_session(self, client):
+        html = (await client.get("/login")).text
+        assert '<nav class="tabs">' not in html and "/logout" not in html
+
+
+class TestTheListOfDocuments:
+    async def test_newest_first_then_by_title(self, signed, deps, paths):
+        """What was just uploaded is on top; what has no time of its own follows, by title."""
+        for doc_id, title, created in (
+            ("old-0ld1", "Zeta", "2026-01-01T00:00:00Z"),
+            ("new-n3w1", "Alfa", "2026-12-07T08:00:00Z"),
+            ("mid-m1d1", "Eme", "2026-06-01T00:00:00Z"),
+        ):
+            write_document(
+                paths,
+                doc_id,
+                {
+                    "host": OTHER,
+                    "path": f"/{doc_id}",
+                    "file": "a.pdf",
+                    "title": title,
+                    "created": created,
+                },
+            )
+        deps.source.reconfigure()
+        html = (await signed.get("/")).text
+        other = html[html.index(f"<h2>{OTHER}") :]
+        names = re.findall(r'<a class="name" href="/d/[^"]+">([^<]+)</a>', other)
+        assert names == ["Alfa", "Eme", "Zeta", "x.pdf"]  # the last one was made by hand
+
+    async def test_each_card_copies_its_own_link(self, signed, deps, paths):
+        write_document(
+            paths, "zz-broken-b4d1", {"host": "gone.example", "path": "/b", "file": "a.pdf"}
+        )
+        deps.source.reconfigure()
+        html = (await signed.get("/", params={"lang": "en"})).text
+        button = (
+            f'<button type="button" class="copy" data-copy-value="https://{HOST}/download" '
+            'data-copied="Copied" hidden>Copy the link</button>'
+        )
+        assert button in html  # hidden until the small script shows it
+        assert "gone.example/b" in html and 'data-copy-value="https://gone.example/b"' not in html
+        # One per document that has its address: not the two broken ones (the other one needs a
+        # login that this configuration does not have)
+        assert html.count('class="state broken"') == 2
+        assert html.count("data-copy-value=") == html.count('class="card row"') - 2
+
+    async def test_the_state_sits_next_to_the_title(self, signed):
+        html = (await signed.get("/", params={"lang": "en"})).text
+        assert re.search(
+            r'<span class="head">\s*<a class="name" href="/d/off-0ff1">o.pdf</a>\s*'
+            r'<span class="state off">Off</span>\s*</span>',
+            html,
+        )
+
+
+class TestTheForms:
+    async def test_more_options_is_closed_and_its_fields_are_still_sent(self, signed, deps, paths):
+        html = (await signed.get("/new", params={"lang": "en"})).text
+        assert '<details class="more">' in html and "<summary>More options</summary>" in html
+        more = html[html.index('<details class="more"') : html.index("</details>")]
+        for name in ("filename", "disposition", "video"):
+            assert f'name="{name}"' in more
+        for name in ("title", "address", "description", "listed"):
+            assert f'name="{name}"' in html and f'name="{name}"' not in more
+        # The file is still the last field: the server needs the text fields first
+        assert html.index("</details>") < html.index('name="file"')
+
+    @pytest.mark.parametrize(
+        ("route", "open_"),
+        [
+            ({}, False),
+            ({"filename": "Reader.pdf"}, False),  # every upload has one: no reason to open
+            ({"video": "https://video.example/watch/abc"}, True),
+            ({"disposition": "attachment"}, True),
+        ],
+    )
+    async def test_more_options_opens_when_it_has_something_to_show(
+        self, signed, deps, paths, route, open_
+    ):
+        write_document(
+            paths,
+            "more-m0r3",
+            {"host": HOST, "path": "/more", "file": "a.pdf", **route},
+            {"a.pdf": PDF},
+        )
+        deps.source.reconfigure()
+        html = (await signed.get("/d/more-m0r3")).text
+        assert ('<details class="more" open>' in html) is open_
+
+    async def test_a_mistake_in_it_opens_it(self, signed, deps):
+        form = {
+            "csrf": csrf_of(deps, signed),
+            "title": "T",
+            "host": HOST,
+            "address": "/download",
+            "video": "http://not-https.example/x",
+        }
+        response = await signed.post("/d/download-a1b2", data=form)
+        assert response.status_code == 400
+        assert (
+            '<details class="more" open>' in response.text and 'id="video-error"' in response.text
+        )
+
+    async def test_one_public_name_is_not_asked_for(self, signed, deps, paths):
+        from pdftunnel.config.schema import Config
+
+        several = (await signed.get("/new")).text
+        assert '<select id="host" name="host">' in several
+        deps.source.reconfigure(Config(hosts=[HOST], panel={"host": PANEL}))
+        for path in ("/new", "/d/download-a1b2"):
+            html = (await signed.get(path)).text
+            assert '<select id="host"' not in html and 'for="host"' not in html
+            assert f'<input type="hidden" name="host" value="{HOST}">' in html
+
+
 class TestOneDocument:
     async def test_its_link_its_settings_and_its_opens(self, signed, paths):
         paths.state_dir.mkdir()
@@ -242,9 +392,74 @@ class TestOneDocument:
 
     async def test_a_document_that_is_switched_off_or_missing_its_file(self, signed):
         off = (await signed.get("/d/off-0ff1", params={"lang": "en"})).text
-        assert "Switched on</dt>\n    <dd>No</dd>" in off
+        assert '<span class="state off">Off</span>' in off and ">Switch on</button>" in off
         missing = (await signed.get("/d/missing-m1ss", params={"lang": "en"})).text
-        assert "The file is missing" in missing
+        # Said on the file's own line, not as a second "Problem"
+        assert "<dt>File</dt>\n    <dd>gone.pdf · The file is missing</dd>" in missing
+        assert "<dt>Problem</dt>" not in missing
+
+    async def test_the_order_of_the_page(self, signed, paths):
+        """What is used most comes first: the link, then on or off and the pin with the
+        opens, then the settings, the new file, the facts, and last what is used least."""
+        html = (await signed.get("/d/download-a1b2", params={"lang": "en"})).text
+        marks = [
+            'id="link"',
+            '<span class="state on">On</span>',
+            "Opens: <strong>0</strong>",
+            'action="/d/download-a1b2/disable"',
+            'action="/d/download-a1b2" class="card"',
+            "<summary>More options</summary>",
+            'action="/d/download-a1b2/file"',
+            "<dt>File</dt>",
+            'action="/d/download-a1b2/secret"',
+            'action="/d/download-a1b2/delete"',
+        ]
+        places = [html.index(mark) for mark in marks]
+        assert places == sorted(places)
+
+    async def test_with_a_form_the_facts_say_only_what_it_does_not(self, signed):
+        html = (await signed.get("/d/download-a1b2", params={"lang": "en"})).text
+        terms = re.findall(r"<dt>([^<]+)</dt>", html)
+        assert terms == ["File", "Size", "Date"]  # made by hand: no times of its own
+        folder = (await signed.get("/d/docs-d0c5", params={"lang": "en"})).text
+        assert re.findall(r"<dt>([^<]+)</dt>", folder) == [
+            "Public name",
+            "Address",
+            "Switched on",
+            "On the list page",
+            "Folder",
+        ]
+
+    async def test_without_a_form_the_facts_say_everything(self, signed, deps, paths):
+        write_document(
+            paths,
+            "folder-f0ld",
+            {
+                "host": HOST,
+                "path": "/folder/",
+                "dir": "files",
+                "description": "Every manual.",
+                "video": "https://video.example/watch/abc",
+            },
+            {"files/a.pdf": PDF},
+        )
+        deps.source.reconfigure()
+        html = (await signed.get("/d/folder-f0ld", params={"lang": "en"})).text
+        assert "<dt>Short description</dt>\n    <dd>Every manual.</dd>" in html
+        assert "<dt>Video link</dt>\n    <dd>https://video.example/watch/abc</dd>" in html
+
+    async def test_a_broken_document_does_not_say_switched_on(self, signed, deps, paths):
+        write_document(
+            paths, "zz-broken-b4d1", {"host": "gone.example", "path": "/b", "file": "a.pdf"}
+        )
+        deps.source.reconfigure()
+        html = (await signed.get("/d/zz-broken-b4d1", params={"lang": "en"})).text
+        assert '<span class="state broken">Broken</span>' in html
+        terms = re.findall(r"<dt>([^<]+)</dt>", html)
+        assert terms.count("Problem") == 1 and "Switched on" not in terms
+        assert "<dd>a.pdf · The file is missing</dd>" in html
+        assert "/disable" not in html and "/enable" not in html and "/pin" not in html
+        assert 'action="/d/zz-broken-b4d1/delete"' in html
 
     async def test_description_video_and_the_access_mark(self, signed, deps, paths):
         write_document(
@@ -297,17 +512,52 @@ class TestTheLogPage:
         deps.actions.record("update", "203.0.113.5", "catalogue-k3f9", "title")
         deps.actions.record("delete", "203.0.113.5", "../../etc", "<b>bold</b>")
         html = (await signed.get("/log", params={"lang": "en"})).text
-        assert html.index("delete") < html.index("update") < html.index(">login")
-        assert '<a href="/d/catalogue-k3f9">catalogue-k3f9</a>' in html
-        assert "/d/../../etc" not in html  # a link only for what can be a document
+        places = [
+            html.index("Moved to the trash</strong>"),
+            html.index("Settings changed</strong>"),
+            html.index("Signed in</strong>"),
+        ]
+        assert places == sorted(places)
+        # The document by its title, as a link while it is there
+        assert '<a href="/d/catalogue-k3f9">Catálogo 2026.pdf</a>' in html
+        assert "/d/../../etc" not in html and "etc" not in html  # only what can be a document
         assert "&lt;b&gt;bold&lt;/b&gt;" in html
+        assert "<table" not in html  # a table was cut off at a phone's edge
 
     async def test_two_hundred_lines(self, signed, deps):
         for number in range(205):
             deps.actions.record("login", f"address-{number}")
         html = (await signed.get("/log")).text
-        assert html.count("<tr>") == 201  # the heading and 200 lines
+        assert html.count('<li class="card">') == 200
         assert "address-204<" in html and "address-4<" not in html
+
+    async def test_in_the_panels_language_with_a_time_that_reads(self, signed, deps, paths):
+        for action in ("login", "login_failed", "logout", "create", "update", "replace"):
+            deps.actions.record(action, "203.0.113.5")
+        for action in ("enable", "disable", "delete", "restore", "purge", "pin", "unpin"):
+            deps.actions.record(action, "203.0.113.5", "download-a1b2")
+        spanish = (await signed.get("/log")).text
+        for words in ("Sesión iniciada", "Contraseña incorrecta", "Subido", "Desfijado"):
+            assert f"<strong>{words}</strong>" in spanish
+        english = (await signed.get("/log", params={"lang": "en"})).text
+        for words in ("Signed in", "Wrong password", "Signed out", "Uploaded", "Unpinned"):
+            assert f"<strong>{words}</strong>" in english
+        assert "login_failed" not in english and "unpin<" not in english
+        assert re.search(r"<span>\d{4}-\d\d-\d\d \d\d:\d\d UTC</span>", english)
+        assert not re.search(r"\d{4}-\d\d-\d\dT", english)  # not the log's own raw time
+
+    async def test_a_document_that_is_gone_and_a_line_nobody_wrote(self, signed, deps, paths):
+        deps.actions.record("delete", "203.0.113.5", "gone-g0n3")
+        with paths.actions_file.open("a", encoding="utf-8") as file:
+            file.write('{"time": "yesterday", "action": "<i>odd</i>", "id": "catalogue-k3f9"}\n')
+            file.write('{"time": "2026-12-07T08:06:43", "action": 7}\n')
+        html = (await signed.get("/log", params={"lang": "en"})).text
+        assert " · gone-g0n3</span>" in html and 'href="/d/gone-g0n3"' not in html
+        # A word the panel does not know, and a time that is not one: as they are, escaped
+        assert (
+            "<strong>&lt;i&gt;odd&lt;/i&gt;</strong>" in html and "<span>yesterday</span>" in html
+        )
+        assert "<span>2026-12-07T08:06:43</span>" in html
 
     async def test_empty(self, signed):
         assert "Nada todavía." in (await signed.get("/log")).text

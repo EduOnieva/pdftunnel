@@ -9,10 +9,37 @@
   <button type="button" class="primary" data-copy="link" data-copied="{{ words["panel.document.copied"] }}" hidden>{{ words["panel.document.copy"] }}</button>
 </section>
 {% endif %}
+{# What it is now, and the two things done most often: on or off, pinned or not #}
+<section class="card actions">
+  <p class="marks">
+    <span class="state {{ state }}">{{ words["panel.state." ~ state] }}</span>
+    {% if pinned %}<span class="state">{{ words["panel.pinned"] }}</span>{% endif %}
+    <span class="count">{{ words["panel.opens"] }}: <strong>{{ opens }}</strong></span>
+  </p>
+  {% if switchable %}
+  <form method="post" action="/d/{{ id }}/{{ "disable" if enabled else "enable" }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">{{ words["panel.disable.submit" if enabled else "panel.enable.submit"] }}</button>
+  </form>
+  {% endif %}
+  {% if pinned %}
+  <form method="post" action="/d/{{ id }}/unpin">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">{{ words["panel.unpin.submit"] }}</button>
+  </form>
+  {% elif pinnable %}
+  <form method="post" action="/d/{{ id }}/pin">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">{{ words["panel.pin.submit"] }}</button>
+  </form>
+  {% endif %}
+  <p class="small">{{ meaning }}</p>
+</section>
 {% if editable %}
 <form method="post" action="/d/{{ id }}" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {{ settings.fields(values, errors, hosts, true) }}
+  {{ settings.more(values, errors) }}
   <button type="submit" class="primary">{{ words["panel.save"] }}</button>
 </form>
 {% endif %}
@@ -51,31 +78,9 @@
     <button type="submit">{{ words["panel.secret.submit"] }}</button>
   </form>
   {% endif %}
-  {% if switchable %}
-  <form method="post" action="/d/{{ id }}/{{ "disable" if enabled else "enable" }}">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit">{{ words["panel.disable.submit" if enabled else "panel.enable.submit"] }}</button>
-  </form>
-  {% endif %}
-  {% if pinned %}
-  <form method="post" action="/d/{{ id }}/unpin">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <span class="mark">{{ words["panel.pinned"] }}</span>
-    <button type="submit">{{ words["panel.unpin.submit"] }}</button>
-  </form>
-  {% elif pinnable %}
-  <form method="post" action="/d/{{ id }}/pin">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit">{{ words["panel.pin.submit"] }}</button>
-  </form>
-  {% endif %}
   <form method="post" action="/d/{{ id }}/delete">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button type="submit" class="danger">{{ words["panel.delete.submit"] }}</button>
   </form>
-</section>
-<section class="card">
-  <p class="count">{{ words["panel.opens"] }}: <strong>{{ opens }}</strong></p>
-  <p class="small">{{ meaning }}</p>
 </section>
 {% endblock %}

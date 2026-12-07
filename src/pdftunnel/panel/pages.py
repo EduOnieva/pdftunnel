@@ -98,6 +98,7 @@ def render(
     session: Session | None = request.scope.get(SESSION_KEY)
     context.setdefault("done", _done(request, deps, texts))
     html = _env.get_template(template).render(
+        here=_tab(request.url.path),
         language=language.value,
         other_language=(Language.EN if language is Language.ES else Language.ES).value,
         words=texts,
@@ -109,6 +110,13 @@ def render(
     if asked:
         response.headers.append("set-cookie", language_cookie(language.value))
     return response
+
+
+def _tab(path: str) -> str:
+    """The menu's tab a page belongs to; a document's own page belongs to the documents."""
+    if path == "/" or path.startswith("/d/"):
+        return "documents"
+    return path.strip("/")
 
 
 def _done(request: Request, deps: PanelDeps, texts: dict[str, str]) -> str:
@@ -210,7 +218,9 @@ def document_page(
         status,
         id=entry.id,
         link=public_link(entry) if not entry.broken else "",
-        facts=_facts(entry, deps, texts),
+        # With a form on the page the facts say only what the form does not
+        facts=_facts(entry, deps, texts, brief=editable),
+        state=_state(entry),
         opens=_counts(deps.paths).get(entry.id, 0),
         meaning=texts["panel.opens.meaning"].format(seconds=deps.source.config.cache.max_age),
         editable=editable,
@@ -306,8 +316,10 @@ def _row(entry: Entry, deps: PanelDeps, counts: dict[str, int]) -> dict[str, Any
             marks.append("panel.file_missing")
         if document.pinned is not None and on_list_page(deps, entry):
             marks.append("panel.pinned")
+    created = document.created if document is not None else None
     return {
         "id": entry.id,
+        "created": created.timestamp() if created is not None else float("-inf"),
         "label": document.label if document is not None else entry.id,
         "link": public_link(entry),
         "state": _state(entry),
@@ -339,6 +351,11 @@ def _groups(deps: PanelDeps, problems_title: str) -> list[dict[str, Any]]:
             unreadable.append(row)
         else:
             by_host.setdefault(entry.document.host, []).append(row)
+    for rows in (*by_host.values(), unreadable):
+        # Newest first: what was just uploaded is on top. What has no time of its own (made by
+        # hand) follows, by title
+        rows.sort(key=lambda row: (row["label"].casefold(), row["id"]))
+        rows.sort(key=lambda row: row["created"], reverse=True)
     pages = set(source.page_hosts())
     groups = [
         {"name": host, "page": f"https://{host}/" if host in pages else "", "rows": rows}
@@ -350,7 +367,11 @@ def _groups(deps: PanelDeps, problems_title: str) -> list[dict[str, Any]]:
     return groups
 
 
-def _facts(entry: Entry, deps: PanelDeps, texts: dict[str, str]) -> list[tuple[str, str]]:
+def _facts(
+    entry: Entry, deps: PanelDeps, texts: dict[str, str], *, brief: bool = False
+) -> list[tuple[str, str]]:
+    """What the page says about a document, line by line. `brief` is for a document whose
+    settings are in a form on the same page: only what that form does not show."""
     document = entry.document
     facts: list[tuple[str, str]] = []
     if entry.problem:
@@ -359,28 +380,31 @@ def _facts(entry: Entry, deps: PanelDeps, texts: dict[str, str]) -> list[tuple[s
         return facts
     yes_no = {True: texts["panel.yes"], False: texts["panel.no"]}
     there, size, date = _file_facts(entry, deps.source.routes)
-    facts += [
-        ("panel.field.host", document.host),
-        ("panel.field.address", document.path),
-        ("panel.field.enabled", yes_no[document.enabled]),
-        ("panel.field.listed", yes_no[document.listed]),
-    ]
+    # A file that is not there is said on the file's own line
+    missing = "" if there else f" · {texts['panel.file_missing']}"
+    if not brief:
+        facts += [("panel.field.host", document.host), ("panel.field.address", document.path)]
+        if not entry.broken:
+            # A broken document is not served, whatever its switch says
+            facts.append(("panel.field.enabled", yes_no[document.enabled]))
+        facts.append(("panel.field.listed", yes_no[document.listed]))
     if document.is_dir:
-        facts.append(("panel.field.folder", f"{document.dir}/ · {texts['panel.by_hand']}"))
+        by_hand = f"{document.dir}/ · {texts['panel.by_hand']}{missing}"
+        facts.append(("panel.field.folder", by_hand))
     else:
-        facts.append(("panel.field.file", document.file or ""))
-        facts.append(("panel.field.filename", document.filename or document.file or ""))
-        facts.append(
-            ("panel.field.disposition", texts[f"panel.field.{document.disposition.value}"])
-        )
-    if not there:
-        facts.append(("panel.field.problem", texts["panel.file_missing"]))
+        facts.append(("panel.field.file", f"{document.file or ''}{missing}"))
+        if not brief:
+            facts.append(("panel.field.filename", document.filename or document.file or ""))
+            facts.append(
+                ("panel.field.disposition", texts[f"panel.field.{document.disposition.value}"])
+            )
     if size:
         facts += [("panel.field.size", size), ("panel.field.date", date)]
-    if document.description:
-        facts.append(("panel.field.description", document.description))
-    if document.video:
-        facts.append(("panel.field.video", document.video))
+    if not brief:
+        if document.description:
+            facts.append(("panel.field.description", document.description))
+        if document.video:
+            facts.append(("panel.field.video", document.video))
     if document.access:
         facts.append(("panel.field.problem", texts["panel.access"]))
     for name, moment in (("created", document.created), ("updated", document.updated)):
@@ -389,20 +413,48 @@ def _facts(entry: Entry, deps: PanelDeps, texts: dict[str, str]) -> list[tuple[s
     return facts
 
 
-def _log_entries(deps: PanelDeps) -> list[dict[str, str]]:
+def _when(raw: str) -> str:
+    """A time of the action log as the trash page writes times; what is not one, as it is."""
+    try:
+        moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return raw
+    if moment.tzinfo is None:
+        return raw
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _log_entries(deps: PanelDeps, texts: dict[str, str]) -> list[dict[str, str]]:
+    """The action log as the page shows it: what was done in the page's language, and the
+    document by its title. The log is a file, and files can be edited: every piece is text
+    that the page escapes, and an id is only looked at when it can be a document's."""
     entries: list[dict[str, str]] = []
     for raw in deps.actions.latest(200):
-        entry = {
+        fields = {
             name: value
             for name in ("time", "action", "address", "detail")
             if isinstance(value := raw.get(name), str)
         }
+        action = fields.get("action", "")
+        entry = {
+            "what": texts.get(f"panel.log.action.{action}", action),
+            "when": _when(fields.get("time", "")),
+            "address": fields.get("address", ""),
+            "detail": fields.get("detail", ""),
+        }
         doc_id = raw.get("id")
-        # A link only for what can be a document: the log is a file, and files can be edited
         if isinstance(doc_id, str) and document_folder(deps.paths.routes_dir, doc_id) is not None:
-            entry["id"] = doc_id
+            there = deps.source.documents.get(doc_id)
+            # Its title and a link while it is there; its id when it is gone
+            entry["title"] = _label_of(there) if there is not None else doc_id
+            if there is not None:
+                entry["id"] = doc_id
         entries.append(entry)
     return entries
+
+
+def _label_of(entry: Entry) -> str:
+    return entry.document.label if entry.document is not None else entry.id
 
 
 def register_pages(app: FastAPI, deps: PanelDeps) -> None:
@@ -487,7 +539,8 @@ def register_pages(app: FastAPI, deps: PanelDeps) -> None:
 
     @app.api_route("/log", methods=["GET", "HEAD"], include_in_schema=False)
     async def action_log(request: Request) -> Response:
-        return render(request, deps, "log.html", "panel.log.title", entries=_log_entries(deps))
+        entries = _log_entries(deps, words_of(request, deps))
+        return render(request, deps, "log.html", "panel.log.title", entries=entries)
 
     @app.api_route("/_pdftunnel/panel.css", methods=["GET", "HEAD"], include_in_schema=False)
     async def stylesheet() -> Response:

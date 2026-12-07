@@ -722,7 +722,7 @@ class TestPins:
         assert "Fijado: ahora es el primero de la página de lista." in html
         assert 'action="/d/download-a1b2/unpin"' in html and ">Desfijar</button>" in html
         assert 'action="/d/download-a1b2/pin"' not in html
-        assert '<span class="mark">Fijado</span>' in html
+        assert '<span class="state">Fijado</span>' in html  # next to its state, not a button
         listed = (await signed.get("/")).text
         assert listed.count('<span class="mark">Fijado</span>') == 1  # the small mark in the list
 
@@ -860,7 +860,7 @@ class TestPins:
         assert ">Pin to the top</button>" in html
         await self.pin(signed, deps, "download-a1b2")
         html = (await signed.get("/d/download-a1b2?m=pinned&lang=en")).text
-        assert ">Unpin</button>" in html and '<span class="mark">Pinned</span>' in html
+        assert ">Unpin</button>" in html and '<span class="state">Pinned</span>' in html
         assert "Pinned: it is now the first one on the list page." in html
         await self.pin(signed, deps, "catalogue-k3f9")
         await self.pin(signed, deps, "docs-d0c5")

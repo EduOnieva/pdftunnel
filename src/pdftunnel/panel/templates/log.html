@@ -2,28 +2,17 @@
 {% block content %}
 {% if not entries %}
 <p class="empty">{{ words["panel.log.none"] }}</p>
-{% else %}
-<div class="card scroll">
-<table>
-  <thead>
-    <tr>
-      <th>{{ words["panel.log.time"] }}</th>
-      <th>{{ words["panel.log.action"] }}</th>
-      <th>{{ words["panel.log.address"] }}</th>
-      <th>{{ words["panel.log.detail"] }}</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for entry in entries %}
-    <tr>
-      <td>{{ entry.time }}</td>
-      <td>{{ entry.action }}{% if entry.id %} <a href="/d/{{ entry.id }}">{{ entry.id }}</a>{% endif %}</td>
-      <td>{{ entry.address }}</td>
-      <td>{{ entry.detail }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-</div>
 {% endif %}
+<ul class="documents log">
+  {% for entry in entries %}
+  <li class="card">
+    <span class="what"><strong>{{ entry.what }}</strong>{% if entry.title %} · {% if entry.id %}<a href="/d/{{ entry.id }}">{{ entry.title }}</a>{% else %}{{ entry.title }}{% endif %}{% endif %}</span>
+    <span class="facts">
+      <span>{{ entry.when }}</span>
+      {% if entry.address %}<span>{{ entry.address }}</span>{% endif %}
+      {% if entry.detail %}<span>{{ entry.detail }}</span>{% endif %}
+    </span>
+  </li>
+  {% endfor %}
+</ul>
 {% endblock %}

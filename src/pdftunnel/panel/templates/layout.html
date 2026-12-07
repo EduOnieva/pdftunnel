@@ -11,17 +11,20 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="/">{{ words["panel.title"] }}</a>
-  {% if csrf %}
-  <nav>
-    <a href="/">{{ words["panel.nav.documents"] }}</a>
-    <a href="/new">{{ words["panel.nav.new"] }}</a>
-    <a href="/trash">{{ words["panel.nav.trash"] }}</a>
-    <a href="/log">{{ words["panel.nav.log"] }}</a>
+  <div class="bar">
+    <a class="brand" href="/">{{ words["panel.title"] }}</a>
+    {% if csrf %}
     <form method="post" action="/logout">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit">{{ words["panel.signout"] }}</button>
+      <button type="submit" class="quiet">{{ words["panel.signout"] }}</button>
     </form>
+    {% endif %}
+  </div>
+  {% if csrf %}
+  <nav class="tabs">
+    {% for tab, address in (("documents", "/"), ("new", "/new"), ("trash", "/trash"), ("log", "/log")) %}
+    <a href="{{ address }}"{% if here == tab %} aria-current="page"{% endif %}>{{ words["panel.nav." ~ tab] }}</a>
+    {% endfor %}
   </nav>
   {% endif %}
 </header>

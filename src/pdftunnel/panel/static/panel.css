@@ -5,12 +5,17 @@
 html{-webkit-text-size-adjust:100%;color-scheme:light dark}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--accent)}
-a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--card)}
+a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+/* The menu: the panel's name with a quiet "sign out", and under it four tabs of one width */
+.top{border-bottom:1px solid var(--border);background:var(--card)}
+.bar{display:flex;align-items:center;justify-content:space-between;max-width:760px;margin:0 auto;padding:4px 16px 0}
 .brand{font-weight:700;text-decoration:none;color:var(--text);min-height:44px;display:inline-flex;align-items:center}
-.top nav{display:flex;flex-wrap:wrap;align-items:center}
-.top nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 10px}
-.top form{margin:0 0 0 6px}
+.top form{margin:0}
+button.quiet{padding:0 4px;border:0;background:none;color:var(--muted);font-size:14px;font-weight:400}
+.tabs{display:flex;max-width:760px;margin:0 auto;padding:0 8px;overflow-x:auto}
+.tabs a{flex:1 1 0;display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 6px;border-bottom:3px solid transparent;color:var(--muted);font-size:15px;font-weight:600;text-decoration:none;white-space:nowrap}
+.tabs a[aria-current]{border-bottom-color:var(--accent);color:var(--accent)}
+@media (max-width:359px){.tabs a{padding:0 2px;font-size:13px}}
 main{max-width:760px;margin:0 auto;padding:16px}
 h1{margin:8px 0 16px;font-size:24px;line-height:1.2}
 h2{margin:24px 0 8px;font-size:17px}
@@ -21,7 +26,19 @@ h2 .small{margin-left:8px;color:var(--accent)}
 .documents .card>span{display:block}
 .name{font-weight:700;font-size:17px;text-decoration:none}
 .link{overflow-wrap:anywhere;color:var(--muted);font-size:14px}
-.state{float:right;margin-left:8px;padding:0 10px;border:1px solid var(--border);border-radius:999px;font-size:13px}
+.state{flex:none;margin-left:8px;padding:0 10px;border:1px solid var(--border);border-radius:999px;font-size:13px;white-space:nowrap}
+/* A document's card opens the document wherever it is tapped; its button stays on top */
+.row{position:relative}
+.documents .card>.head{display:flex;align-items:flex-start;justify-content:space-between}
+.row a.name::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;border-radius:14px}
+.row .copy{position:relative;z-index:1;min-height:36px;margin-top:8px;padding:4px 12px;font-size:14px}
+.marks{display:flex;flex-wrap:wrap;align-items:center;margin:0 0 12px}
+.marks .state{margin:0 8px 0 0}
+.marks .count{margin:0 0 0 auto}
+.log .card{margin-bottom:6px;padding:10px 14px}
+details.more{margin-top:12px;padding:0 12px;border:1px solid var(--border);border-radius:10px}
+details.more[open]{padding-bottom:12px}
+summary{padding:10px 0;font-weight:600;cursor:pointer}
 .state.on{color:var(--good)}
 .state.off{color:var(--muted)}
 .state.broken,.problem,.error{color:var(--bad)}
@@ -37,9 +54,6 @@ dt{font-size:14px;color:var(--muted)}
 dd{margin:0 0 10px;overflow-wrap:anywhere}
 .count{margin:0 0 6px;font-size:17px}
 .empty{color:var(--muted)}
-.scroll{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:14px}
-th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
 .foot{max-width:760px;margin:0 auto;padding:8px 16px 32px;font-size:14px}
 .foot a{display:inline-flex;align-items:center;min-height:44px}
 .done{padding:10px 14px;border:1px solid var(--good);border-radius:10px;color:var(--good)}
