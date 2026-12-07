@@ -1,7 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
-{% if entries %}
+{% if above %}
+<p class="where"><a href="{{ above }}">← {{ words["listing.above"] }}</a> {{ where }}</p>
+{% endif %}
+{% if folders or entries %}
 <ul class="files">
+  {% for f in folders %}
+  <li>
+    <a href="{{ f.href }}">{{ f.label }}</a>
+    <span class="meta">{{ words["listing.folder"] }}</span>
+  </li>
+  {% endfor %}
   {% for e in entries %}
   <li>
     <a href="{{ e.href }}">{{ e.label }}</a>

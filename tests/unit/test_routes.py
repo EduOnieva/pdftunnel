@@ -124,12 +124,15 @@ def test_nested_file_and_longest_prefix(paths):
     assert isinstance(match, FileMatch) and match.entry.id == "deeper-d33p"
     match = table.match(HOST, "/docs/sub")  # no slash: the shorter prefix's folder
     assert match is None
+    # The longest path owns the address, and it has no listing: never the folder `sub` of /docs/
+    assert table.match(HOST, "/docs/sub/") is None
 
 
 def test_symlink_inside_the_folder_is_fine(table, paths):
     match = table.match(HOST, "/docs/alias.pdf")
     assert isinstance(match, FileMatch)
     assert match.path == (paths.routes_dir / "docs-d0c5" / "files" / "a.pdf").resolve()
+    assert match.download_name == "alias.pdf"  # the name that was asked, not the link's end
 
 
 def test_file_link_inside_its_own_folder_is_fine(paths):
@@ -138,19 +141,201 @@ def test_file_link_inside_its_own_folder_is_fine(paths):
     (folder / "now.pdf").symlink_to(folder / "v2.pdf")
     match = build(paths).match(HOST, "/l")
     assert isinstance(match, FileMatch) and match.path == (folder / "v2.pdf").resolve()
+    # The reader saves the name the owner published, not the one the link leads to
+    assert match.download_name == "now.pdf" and match.relative == "now.pdf"
+
+
+def test_filename_wins_over_the_name_behind_a_link(paths):
+    folder = write_document(
+        paths,
+        "linked-l1nk",
+        {"host": HOST, "path": "/l", "file": "now.pdf", "filename": "Price list.pdf"},
+        {"v2.pdf": PDF},
+    )
+    (folder / "now.pdf").symlink_to(folder / "v2.pdf")
+    match = build(paths).match(HOST, "/l")
+    assert isinstance(match, FileMatch) and match.download_name == "Price list.pdf"
 
 
 def test_listing(table, paths):
     match = table.match(HOST, "/docs/")
     assert isinstance(match, ListingMatch)
-    assert match.directory == (paths.routes_dir / "docs-d0c5" / "files").resolve()
-    names = [p.name for p in table.listing(match.directory)]
-    # no dotfile, no sub folder, no link that leaves files/
-    assert names == ["a.pdf", "alias.pdf", "b.txt"]
+    files = (paths.routes_dir / "docs-d0c5" / "files").resolve()
+    assert (match.root, match.directory, match.inside) == (files, files, ())
+    assert (match.address, match.above) == ("/docs/", None)
+    # no dotfile, no link that leaves files/; the folder inside is a folder, not a file
+    assert [p.name for p in table.listing(match.root, match.directory)] == [
+        "a.pdf",
+        "alias.pdf",
+        "b.txt",
+    ]
+    assert [p.name for p in table.folders(match.root, match.directory)] == ["sub"]
+    assert table.listing(match.root) == table.listing(match.root, match.directory)
 
 
 def test_listing_of_unreadable_dir_is_empty(table, tmp_path):
     assert table.listing(tmp_path / "nowhere") == []
+    assert table.folders(tmp_path / "nowhere", tmp_path / "nowhere") == []
+
+
+class TestAFolderInside:
+    """A folder inside a folder document has its own listing when the document has one, under
+    the rules that hold for a file. Its address never sends a file."""
+
+    def test_its_own_listing(self, table, paths):
+        files = (paths.routes_dir / "docs-d0c5" / "files").resolve()
+        match = table.match(HOST, "/docs/sub/")
+        assert isinstance(match, ListingMatch) and match.entry.id == "docs-d0c5"
+        assert (match.root, match.directory, match.inside) == (files, files / "sub", ("sub",))
+        assert (match.address, match.above) == ("/docs/sub/", "/docs/")
+        assert [p.name for p in table.listing(match.root, match.directory)] == ["deep.pdf"]
+        assert table.folders(match.root, match.directory) == []
+
+    def test_deeper(self, paths):
+        files = paths.routes_dir / "docs-d0c5" / "files"
+        (files / "sub" / "more" / "last").mkdir(parents=True)
+        (files / "sub" / "more" / "x.pdf").write_bytes(PDF)
+        table = build(paths)
+        match = table.match(HOST, "/docs/sub/more/")
+        assert isinstance(match, ListingMatch) and match.inside == ("sub", "more")
+        assert (match.address, match.above) == ("/docs/sub/more/", "/docs/sub/")
+        assert [p.name for p in table.folders(match.root, match.directory)] == ["last"]
+        assert [p.name for p in table.listing(match.root, match.directory)] == ["x.pdf"]
+        empty = table.match(HOST, "/docs/sub/more/last/")
+        assert isinstance(empty, ListingMatch)
+        assert table.listing(empty.root, empty.directory) == []
+        file = table.match(HOST, "/docs/sub/more/x.pdf")
+        assert isinstance(file, FileMatch) and file.download_name == "x.pdf"
+
+    def test_not_without_a_listing(self, paths):
+        """The files stay served, as they always were; no page shows them."""
+        (paths.routes_dir / "plain-p1a2" / "files" / "sub").mkdir()
+        (paths.routes_dir / "plain-p1a2" / "files" / "sub" / "x.pdf").write_bytes(PDF)
+        table = build(paths)
+        assert table.match(HOST, "/plain/") is None
+        assert table.match(HOST, "/plain/sub/") is None
+        assert isinstance(table.match(HOST, "/plain/sub/x.pdf"), FileMatch)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "/docs/sub",  # without its slash: not a file, and nothing is redirected
+            "/docs/sub//",
+            "/docs//",
+            "/docs/./",
+            "/docs/../",
+            "/docs/sub/../",
+            "/docs/sub/./",
+            "/docs/sub/../sub/",
+            "/docs/../docs/sub/",
+            "/docs/.git/",  # a dot folder
+            "/docs/.git/hooks/",
+            "/docs/sub/.git/",
+            "/docs/nope/",
+            "/docs/sub/nope/",
+            "/docs/a.pdf/",  # a file asked as a folder
+            "/docs/sub/deep.pdf/",
+            "/docs/alias.pdf/",
+            "/docs/sub\x00/",
+            "/docs/\x00/",
+            "/docs/sub/\x00/",
+            "/docs/sub/ /",
+            "/docs/Sub/",  # another name
+        ],
+    )
+    def test_not_found(self, paths, url):
+        files = paths.routes_dir / "docs-d0c5" / "files"
+        (files / ".git" / "hooks").mkdir(parents=True)
+        (files / ".git" / "config").write_text("secret\n")
+        (files / "sub" / ".git").mkdir()
+        assert build(paths).match(HOST, url) is None
+
+    def test_a_dot_folder_is_not_shown(self, paths):
+        files = paths.routes_dir / "docs-d0c5" / "files"
+        (files / ".git").mkdir()
+        (files / "sub" / ".cache").mkdir()
+        table = build(paths)
+        root = files.resolve()
+        assert [p.name for p in table.folders(root, root)] == ["sub"]
+        assert table.folders(root, root / "sub") == []
+
+    def test_links_made_by_hand(self, paths, tmp_path):
+        """A link to a folder is followed only when what it leads to is a folder inside the
+        document's folder of files, with no dot name on its way."""
+        docs = paths.routes_dir / "docs-d0c5"
+        files = docs / "files"
+        outside = tmp_path / "elsewhere"
+        outside.mkdir()
+        (outside / "a.pdf").write_bytes(PDF)
+        (files / ".git").mkdir()
+        (files / ".git" / "config").write_text("secret\n")
+        (files / "out").symlink_to(outside)  # leaves everything
+        (files / "sibling").symlink_to(paths.routes_dir / "plain-p1a2" / "files")
+        (files / "own").symlink_to(docs)  # the document's own folder, where route.yaml is
+        (files / "self").symlink_to(files)  # the folder of files itself
+        (files / "dot").symlink_to(files / ".git")
+        (files / "gone").symlink_to(files / "nowhere")
+        (files / "loop").symlink_to(files / "loop")
+        (files / "also").symlink_to(files / "sub")  # a folder inside: fine
+        table = build(paths)
+        root = files.resolve()
+        for name in ("out", "sibling", "own", "self", "dot", "gone", "loop"):
+            assert table.match(HOST, f"/docs/{name}/") is None, name
+        for url in ("/docs/own/route.yaml", "/docs/out/a.pdf", "/docs/dot/config"):
+            assert table.match(HOST, url) is None, url
+        assert [p.name for p in table.folders(root, root)] == ["also", "sub"]
+        match = table.match(HOST, "/docs/also/")
+        assert isinstance(match, ListingMatch)
+        assert (match.directory, match.inside) == (root / "sub", ("also",))
+        assert (match.address, match.above) == ("/docs/also/", "/docs/")
+        file = table.match(HOST, "/docs/also/deep.pdf")
+        assert isinstance(file, FileMatch) and file.path == root / "sub" / "deep.pdf"
+
+    def test_links_to_files_inside_a_folder(self, paths):
+        """What the listing of a folder inside shows is what its addresses reach: a link that
+        stays in the document's folder of files, never one that leaves it."""
+        docs = paths.routes_dir / "docs-d0c5"
+        sub = docs / "files" / "sub"
+        (sub / "twin.pdf").symlink_to(docs / "files" / "a.pdf")  # leaves sub/, stays inside
+        (sub / "notes.txt").symlink_to(docs / "notes.txt")  # leaves files/
+        (sub / "hidden.txt").symlink_to(docs / "files" / ".hidden")
+        table = build(paths)
+        root = (docs / "files").resolve()
+        assert [p.name for p in table.listing(root, root / "sub")] == ["deep.pdf", "twin.pdf"]
+        twin = table.match(HOST, "/docs/sub/twin.pdf")
+        assert isinstance(twin, FileMatch) and twin.download_name == "twin.pdf"
+        assert twin.path == root / "a.pdf"
+        assert table.match(HOST, "/docs/sub/notes.txt") is None
+        assert table.match(HOST, "/docs/sub/hidden.txt") is None
+
+    def test_a_folder_swapped_for_a_link_after_the_listing(self, paths, tmp_path):
+        """Looked at again at every request: nothing is remembered about a folder."""
+        table = build(paths)
+        sub = paths.routes_dir / "docs-d0c5" / "files" / "sub"
+        assert isinstance(table.match(HOST, "/docs/sub/"), ListingMatch)
+        outside = tmp_path / "elsewhere"
+        outside.mkdir()
+        (outside / "deep.pdf").write_bytes(PDF)
+        shutil.rmtree(sub)
+        sub.symlink_to(outside)
+        assert table.match(HOST, "/docs/sub/") is None
+        assert table.match(HOST, "/docs/sub/deep.pdf") is None
+
+    def test_a_folder_name_that_is_not_utf8(self, paths):
+        files = paths.routes_dir / "docs-d0c5" / "files"
+        name = os.fsdecode(b"bad\xff")
+        try:
+            (files / name).mkdir()
+        except OSError:
+            pytest.skip("this file system takes only UTF-8 names")
+        table = build(paths)
+        root = files.resolve()
+        assert [p.name for p in table.folders(root, root)] == ["sub"]
+        assert table.match(HOST, f"/docs/{name}/") is None
+
+    def test_under_another_host_name(self, table):
+        assert table.match(OTHER, "/docs/sub/") is None
+        assert table.match("nope.example.com", "/docs/sub/") is None
 
 
 def test_folder_document_without_its_folder(paths):

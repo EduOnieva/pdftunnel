@@ -61,7 +61,7 @@ def create_app(deps: WebDeps) -> FastAPI:
                 headers={"cache-control": PRIVATE, **extra},
             )
         if isinstance(match, ListingMatch):
-            response = pages.listing_page(deps, document, match.directory)
+            response = pages.listing_page(deps, match)
             return WithHeaders(response, extra) if extra else response
         try:
             answer = file_response(match, request, source.config.cache.max_age)

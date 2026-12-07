@@ -40,8 +40,12 @@ document catalogue-k3f9 "host: $HOST" "path: /" "file: catalogue.pdf" 'filename:
 printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/catalogue-k3f9/catalogue.pdf"
 printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/catalogue-k3f9/old.pdf"
 document docs-d0c5 "host: $HOST" "path: /docs/" "dir: files" "listing: true" "listed: true"
-mkdir -p "$CONFIG/routes/docs-d0c5/files"
+mkdir -p "$CONFIG/routes/docs-d0c5/files/manuals" "$CONFIG/routes/docs-d0c5/files/.git"
 printf 'hello\n' > "$CONFIG/routes/docs-d0c5/files/a.txt"
+printf 'inside\n' > "$CONFIG/routes/docs-d0c5/files/manuals/b.txt"
+# Made by hand: a link to a file, and a link to a folder that leaves the document
+ln -s a.txt "$CONFIG/routes/docs-d0c5/files/now.txt"
+ln -s ../../catalogue-k3f9 "$CONFIG/routes/docs-d0c5/files/out"
 document secret-x9y8 "host: $HOST" "path: /secret-k7f3q9x2" "file: s.pdf"
 printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/secret-x9y8/s.pdf"
 document off-0ff1 "host: $HOST" "path: /off" "file: o.pdf" "listed: true" "enabled: false"
@@ -142,6 +146,21 @@ logged 'List pages: 1 working, 0 broken' || fail "no List pages line"
 
 echo "== listing, health, status"
 get "$BASE/docs/" | grep -q 'href="/docs/a.txt"' || fail "listing"
+# A folder inside has its row and a listing of its own; a dot folder and a link that leaves
+# the document have neither, and nothing is redirected to the address with its slash
+LISTING="$(get "$BASE/docs/")"
+grep -q 'href="/docs/manuals/"' <<<"$LISTING" || fail "the folder inside is not in the listing"
+grep -q -e '\.git' -e 'href="/docs/out/"' <<<"$LISTING" && fail "the listing shows a dot folder or a link that leaves"
+INSIDE="$(get "$BASE/docs/manuals/")"
+grep -q 'href="/docs/manuals/b.txt"' <<<"$INSIDE" || fail "the listing of a folder inside: $INSIDE"
+grep -q 'href="/docs/"' <<<"$INSIDE" || fail "no link up in the listing of a folder inside"
+for path in /docs/manuals /docs/.git/ /docs/out/ /docs/out/catalogue.pdf /docs/manuals/../ /docs/a.txt/; do
+  status="$(code "$path")"
+  [ "$status" = 404 ] || fail "$path returned $status"
+done
+# Behind a link made by hand the reader saves the name that was asked
+get -D - -o /dev/null "$BASE/docs/now.txt" | grep -qi '^content-disposition: inline; filename="now.txt"' \
+  || fail "the saved name behind a link"
 [ "$(code /healthz)" = 503 ] || fail "healthz should be 503 with a bogus token"
 [ "$(code /api/status)" = 401 ] || fail "status without token"
 STATUS="$(get -H 'Authorization: Bearer smoke' "$BASE/api/status")"

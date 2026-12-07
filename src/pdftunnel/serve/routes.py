@@ -5,8 +5,9 @@ document names, under the host name that document belongs to; every candidate is
 (symlinks followed) and must still lie inside that document's own folder; dotfiles are
 invisible, and only regular files are served. The rules about names hold for the resolved file
 as well, so a link made by hand never leads to a dotfile or to a document's `route.yaml`. The
-host name only chooses among documents; it never becomes part of a path. The pictures of a list
-page follow the same rules inside `site/`.
+host name only chooses among documents; it never becomes part of a path. A folder inside a
+folder document is listed under the same rules and never sent. The pictures of a list page
+follow the same rules inside `site/`.
 """
 
 from collections.abc import Iterable
@@ -29,16 +30,33 @@ class FileMatch:
 
     @property
     def download_name(self) -> str:
-        return self.document.filename or self.path.name
+        # The name that was asked, not the name of what a link made by hand leads to: with
+        # now.pdf -> v2.pdf the reader saves now.pdf, the one name the owner published
+        return self.document.filename or self.relative.rpartition("/")[2]
 
 
 @dataclass(frozen=True)
 class ListingMatch:
-    """A folder document asked at its own address, with listing on."""
+    """A folder document asked at its own address, or at the address of a folder inside it,
+    with listing on."""
 
     entry: Entry
     document: Document
-    directory: Path  # the document's folder of files, resolved
+    root: Path  # the document's folder of files, resolved
+    directory: Path  # the folder to list, resolved: `root`, or a folder inside it
+    inside: tuple[str, ...] = ()  # that folder's address under the document's, part by part
+
+    @property
+    def address(self) -> str:
+        """The address this listing answers at; the addresses of what it shows start with it."""
+        return self.document.path + "".join(f"{part}/" for part in self.inside)
+
+    @property
+    def above(self) -> str | None:
+        """The address of the folder above; None at the document's own address."""
+        if not self.inside:
+            return None
+        return self.document.path + "".join(f"{part}/" for part in self.inside[:-1])
 
 
 Match = FileMatch | ListingMatch
@@ -99,6 +117,27 @@ def _resolve_inside(root: Path, candidate: Path) -> Path | None:
     if not _visible_inside(root, resolved) or not resolved.is_file():
         return None
     return resolved
+
+
+def _resolve_folder_inside(root: Path, candidate: Path) -> Path | None:
+    """`candidate` resolved, if it is a folder inside `root` (already resolved) that the rules
+    about names allow. Never `root` itself: a link back to it would list the same files under
+    one more address, without an end."""
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if not _visible_inside(root, resolved) or not resolved.is_dir():
+        return None
+    return resolved
+
+
+def _children(directory: Path) -> list[Path]:
+    """What is in a folder, sorted by name; nothing when it cannot be read."""
+    try:
+        return sorted(directory.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return []
 
 
 def site_picture(site_dir: Path, name: str) -> Path | None:
@@ -179,7 +218,9 @@ class RouteTable:
             if root is None:
                 return None
             if rest == "":
-                return ListingMatch(entry, document, root) if document.listing else None
+                return ListingMatch(entry, document, root, root) if document.listing else None
+            if rest.endswith("/"):
+                return self._folder_inside(entry, document, root, rest.removesuffix("/"))
             segments = _safe_segments(rest)
             if segments is None:
                 return None
@@ -188,6 +229,20 @@ class RouteTable:
                 return None
             return FileMatch(entry, document, path, f"{document.dir}/{'/'.join(segments)}")
         return None
+
+    @staticmethod
+    def _folder_inside(
+        entry: Entry, document: Document, root: Path, rest: str
+    ) -> ListingMatch | None:
+        """An address that ends with a slash, under a folder document: the listing of a folder
+        inside it, or nothing. Never a file: `a.pdf/` is not `a.pdf`."""
+        segments = _safe_segments(rest)
+        if segments is None or not document.listing:
+            return None
+        directory = _resolve_folder_inside(root, root.joinpath(*segments))
+        if directory is None:
+            return None
+        return ListingMatch(entry, document, root, directory, tuple(segments))
 
     def _file_match(self, entry: Entry) -> FileMatch | None:
         path = self.file_for(entry)
@@ -211,17 +266,25 @@ class RouteTable:
         """A folder document's folder of files, or None when it is missing."""
         return self._dir_root(entry)
 
-    def listing(self, directory: Path) -> list[Path]:
+    def listing(self, root: Path, directory: Path | None = None) -> list[Path]:
         """The files a listing shows: what an address would reach. Regular files, no dotfiles,
-        sorted by name. `directory` is a resolved folder from a ListingMatch or `folder_for`."""
-        try:
-            entries = sorted(directory.iterdir(), key=lambda p: p.name.lower())
-        except OSError:
-            return []
+        sorted by name. `root` is a document's folder of files, resolved, from a ListingMatch
+        or `folder_for`; `directory` is the folder to list, `root` itself when not given."""
         return [
             p
-            for p in entries
+            for p in _children(directory or root)
             if not p.name.startswith(".")
             and _whole_characters(p.name)
-            and _resolve_inside(directory, p) is not None
+            and _resolve_inside(root, p) is not None
+        ]
+
+    def folders(self, root: Path, directory: Path) -> list[Path]:
+        """The folders a listing shows: the ones whose own address would answer with a listing.
+        The same rules as for the files, and the same two folders from a ListingMatch."""
+        return [
+            p
+            for p in _children(directory)
+            if not p.name.startswith(".")
+            and _whole_characters(p.name)
+            and _resolve_folder_inside(root, p) is not None
         ]

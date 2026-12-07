@@ -27,8 +27,12 @@ async def test_listing_page(client):
     assert "<title>Documents</title>" in html
     assert 'href="/docs/a.pdf"' in html and 'href="/docs/b.txt"' in html
     assert 'href="/docs/alias.pdf"' in html
-    assert ".hidden" not in html and "sub" not in html and "up.txt" not in html
+    assert ".hidden" not in html and "up.txt" not in html
     assert "sibling" not in html and "escape" not in html
+    # The folder inside is a row of its own, before the files; nothing is above this page
+    assert '<a href="/docs/sub/">sub/</a>' in html and "deep.pdf" not in html
+    assert html.index('href="/docs/sub/"') < html.index('href="/docs/a.pdf"')
+    assert "Up one folder" not in html and 'class="where"' not in html
     assert "&lt;" not in html
     assert 'name="robots"' not in html  # it follows its document, by header
     headers = response.headers
@@ -73,7 +77,9 @@ async def test_listing_links_are_percent_encoded(client, paths):
 async def test_a_file_gone_since_it_was_listed_is_left_out(client, deps, monkeypatch):
     real = deps.source.routes.listing
     monkeypatch.setattr(
-        deps.source.routes, "listing", lambda folder: [*real(folder), folder / "vanished.pdf"]
+        deps.source.routes,
+        "listing",
+        lambda root, folder: [*real(root, folder), folder / "vanished.pdf"],
     )
     response = await client.get("/docs/")
     assert response.status_code == 200
@@ -93,10 +99,105 @@ async def test_a_name_that_is_not_utf8_does_not_break_the_listing(client, paths)
 async def test_listing_empty_in_both_languages(client, deps, paths):
     for name in ("a.pdf", "b.txt", "alias.pdf"):
         (paths.routes_dir / "docs-d0c5" / "files" / name).unlink()
+    shutil.rmtree(paths.routes_dir / "docs-d0c5" / "files" / "sub")
     assert "This folder is empty." in (await client.get("/docs/")).text
     deps.source.reconfigure(make_config(site={"language": "es"}))
     html = (await client.get("/docs/")).text
     assert '<html lang="es">' in html and "Esta carpeta está vacía." in html
+
+
+class TestAFolderInside:
+    """A folder inside a folder document: a row in the listing above it, and a listing of its
+    own at its address."""
+
+    async def test_its_listing(self, client, deps, paths):
+        sub = paths.routes_dir / "docs-d0c5" / "files" / "sub"
+        (sub / "más y más#1").mkdir()
+        (sub / "más y más#1" / "x.pdf").write_bytes(PDF)
+        (sub / "empty").mkdir()
+        response = await client.get("/docs/sub/")
+        assert response.status_code == 200
+        html = response.text
+        assert "<title>Documents</title>" in html
+        assert '<p class="where"><a href="/docs/">← Up one folder</a> sub/</p>' in html
+        assert '<a href="/docs/sub/deep.pdf">deep.pdf</a>' in html
+        # Encoded like every address on a page: a space, an accent and a # stay one link
+        link = "/docs/sub/m%C3%A1s%20y%20m%C3%A1s%231/"
+        assert f'<a href="{link}">más y más#1/</a>' in html
+        assert '<span class="meta">Folder</span>' in html
+        assert html.index(f'href="{link}"') < html.index('href="/docs/sub/deep.pdf"')
+        assert "a.pdf" not in html  # the folder above is not listed here
+        headers = response.headers
+        assert headers["content-security-policy"].startswith("default-src 'none'")
+        assert headers["x-frame-options"] == "DENY" and headers["cache-control"] == "no-cache"
+        assert "x-robots-tag" not in headers  # as its document: listed
+
+        deeper = await client.get(link)
+        assert deeper.status_code == 200
+        assert '<a href="/docs/sub/">← Up one folder</a> sub/más y más#1/</p>' in deeper.text
+        assert f'<a href="{link}x.pdf">x.pdf</a>' in deeper.text
+        file = await client.get(f"{link}x.pdf")
+        assert file.content == PDF
+        assert file.headers["content-disposition"] == 'inline; filename="x.pdf"'
+
+        empty = await client.get("/docs/sub/empty/")
+        assert empty.status_code == 200 and "This folder is empty." in empty.text
+        assert '<a href="/docs/sub/">← Up one folder</a> sub/empty/</p>' in empty.text
+        # A listing is a page: only the one whole file above was counted
+        assert deps.counters.snapshot() == {"docs-d0c5": 1}
+
+    async def test_head(self, client):
+        response = await client.head("/docs/sub/")
+        assert response.status_code == 200 and response.content == b""
+        assert response.headers["content-type"].startswith("text/html")
+
+    async def test_in_spanish(self, client, deps):
+        deps.source.reconfigure(make_config(site={"language": "es"}))
+        assert '<span class="meta">Carpeta</span>' in (await client.get("/docs/")).text
+        assert "← Subir una carpeta</a> sub/" in (await client.get("/docs/sub/")).text
+
+    async def test_names_are_escaped(self, client, paths):
+        (paths.routes_dir / "docs-d0c5" / "files" / "sub" / "<i>").mkdir()
+        (paths.routes_dir / "docs-d0c5" / "files" / "sub" / "<i>" / "a&b").mkdir()
+        html = (await client.get("/docs/sub/")).text
+        assert '<a href="/docs/sub/%3Ci%3E/">&lt;i&gt;/</a>' in html and "<i>" not in html
+        inside = (await client.get("/docs/sub/%3Ci%3E/")).text
+        assert "sub/&lt;i&gt;/</p>" in inside and "<i>" not in inside
+        assert '<a href="/docs/sub/%3Ci%3E/a&amp;b/">a&amp;b/</a>' in inside
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/docs/sub",  # without its slash
+            "/docs/sub//",
+            "/docs/nope/",
+            "/docs/a.pdf/",
+            "/docs/sub/deep.pdf/",
+            "/docs/.git/",
+            "/docs/sub/..%2f",
+            "/docs/sub/%2e%2e/",
+            "/docs/%2e%2e/docs/sub/",
+            "/docs/sub/%00/",
+            "/docs/sub%00/",
+            "/docs/out/",
+            "/docs/own/",
+            "/plain/sub/",  # its document has no listing
+        ],
+    )
+    async def test_not_found(self, client, deps, paths, tmp_path, path):
+        docs = paths.routes_dir / "docs-d0c5"
+        (docs / "files" / ".git").mkdir()
+        (docs / "files" / "out").symlink_to(tmp_path)
+        (docs / "files" / "own").symlink_to(docs)
+        (paths.routes_dir / "plain-p1a2" / "files" / "sub").mkdir()
+        response = await client.get(path)
+        assert response.status_code == 404 and response.text == "Not found\n"
+        assert response.headers["cache-control"] == "no-store"
+        assert deps.counters.snapshot() == {}
+
+    async def test_other_methods(self, client):
+        for method in ("POST", "PUT", "DELETE", "PATCH", "OPTIONS"):
+            assert (await client.request(method, "/docs/sub/")).status_code == 405, method
 
 
 def test_human_size():

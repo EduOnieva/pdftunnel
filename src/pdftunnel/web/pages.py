@@ -12,10 +12,10 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from pdftunnel.colors import looks
 from pdftunnel.config.pages import Order, Page, Theme
-from pdftunnel.config.schema import Document
 from pdftunnel.i18n import words
 from pdftunnel.serve import (
     PAGE_CSP,
+    ListingMatch,
     RouteTable,
     page_cache_control,
     picture_response,
@@ -76,9 +76,16 @@ def encoded_address(path: str) -> str:
     return quote(path, safe=_ADDRESS_SAFE)
 
 
-def listing_page(deps: WebDeps, document: Document, directory: Path) -> HTMLResponse:
+def listing_page(deps: WebDeps, match: ListingMatch) -> HTMLResponse:
+    """The folders and the files of one folder of a folder document. Every address on the page
+    is built from the address that was asked, so it leads back through the matching."""
+    routes = deps.source.routes
+    folders = [
+        {"label": f"{folder.name}/", "href": encoded_address(f"{match.address}{folder.name}/")}
+        for folder in routes.folders(match.root, match.directory)
+    ]
     entries: list[dict[str, str]] = []
-    for file in deps.source.routes.listing(directory):
+    for file in routes.listing(match.root, match.directory):
         try:
             stat = file.stat()
         except OSError:
@@ -86,13 +93,21 @@ def listing_page(deps: WebDeps, document: Document, directory: Path) -> HTMLResp
         entries.append(
             {
                 "label": file.name,
-                "href": encoded_address(f"{document.path}{file.name}"),
+                "href": encoded_address(f"{match.address}{file.name}"),
                 "size": human_size(stat.st_size),
                 "modified": datetime.fromtimestamp(stat.st_mtime, UTC).strftime("%Y-%m-%d"),
             }
         )
     return render(
-        "listing.html", deps, page_cache_control(document), title=document.label, entries=entries
+        "listing.html",
+        deps,
+        page_cache_control(match.document),
+        title=match.document.label,
+        # Inside the document's folder: where this page is, and the way one folder up
+        where="".join(f"{part}/" for part in match.inside),
+        above=encoded_address(match.above) if match.above is not None else "",
+        folders=folders,
+        entries=entries,
     )
 
 

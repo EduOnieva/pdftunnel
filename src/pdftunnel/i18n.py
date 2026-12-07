@@ -9,6 +9,8 @@ from pdftunnel.config.schema import Language
 TEXTS: dict[Language, dict[str, str]] = {
     Language.EN: {
         "listing.empty": "This folder is empty.",
+        "listing.folder": "Folder",
+        "listing.above": "Up one folder",
         "page.video": "Video",
         "page.empty": "Nothing published yet.",
         "page.links": "Links",
@@ -153,6 +155,8 @@ TEXTS: dict[Language, dict[str, str]] = {
     },
     Language.ES: {
         "listing.empty": "Esta carpeta está vacía.",
+        "listing.folder": "Carpeta",
+        "listing.above": "Subir una carpeta",
         "page.video": "Vídeo",
         "page.empty": "Aún no hay nada publicado.",
         "page.links": "Enlaces",

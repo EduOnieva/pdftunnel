@@ -77,6 +77,10 @@ async def test_folder_file_and_text(client):
     pdf = await client.get("/docs/a.pdf")
     assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
     assert pdf.headers["content-disposition"] == 'inline; filename="a.pdf"'
+    # Behind a link made by hand the reader saves the name that was asked
+    alias = await client.get("/docs/alias.pdf")
+    assert alias.headers["content-disposition"] == 'inline; filename="alias.pdf"'
+    assert alias.content == pdf.content
     txt = await client.get("/docs/b.txt")
     assert txt.status_code == 200 and txt.headers["content-type"].startswith("text/plain")
     assert txt.text == "hello\n"
@@ -109,6 +113,9 @@ class TestRobots:
         deps.source.reconfigure()
         listing = await client.get("/plain/")
         assert listing.status_code == 200 and listing.headers["x-robots-tag"] == "noindex"
+        (paths.routes_dir / "plain-p1a2" / "files" / "sub").mkdir()
+        inside = await client.get("/plain/sub/")  # a folder inside it: as its document
+        assert inside.status_code == 200 and inside.headers["x-robots-tag"] == "noindex"
         forbidden = await client.get("/private")
         assert forbidden.status_code == 403 and forbidden.headers["x-robots-tag"] == "noindex"
 
@@ -363,6 +370,13 @@ async def test_access_folder_listing_is_private(client, keys, paths, deps):
     assert listing.status_code == 200 and listing.headers["cache-control"] == "private, no-store"
     file = await client.get("/docs/a.pdf", headers=token)
     assert file.headers["cache-control"] == "private, no-store"
+    # A folder inside it is behind the same check: nothing of it without the login
+    inside = await client.get("/docs/sub/", headers=token)
+    assert inside.status_code == 200 and "deep.pdf" in inside.text
+    assert inside.headers["cache-control"] == "private, no-store"
+    refused = await client.get("/docs/sub/")
+    assert refused.status_code == 403 and "deep.pdf" not in refused.text
+    assert refused.headers["cache-control"] == "private, no-store"
 
 
 async def test_access_document_when_verification_is_unconfigured(client, deps, caplog):
