@@ -6,6 +6,7 @@ import re
 import stat
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -14,9 +15,10 @@ import yaml
 
 from pdftunnel.config.schema import Config, Document
 from pdftunnel.panel.changes import housekeeping
+from pdftunnel.serve.responses import media_type_for
 from pdftunnel.serve.routes import FileMatch, RouteTable
 from pdftunnel.store import DocumentStore, read_document
-from tests.conftest import HOST, OTHER, PDF
+from tests.conftest import HOST, OTHER, PDF, write_document
 from tests.panel.conftest import PANEL, csrf_of
 
 BOUNDARY = "----panelboundary"
@@ -540,6 +542,94 @@ class TestReplace:
         await upload(signed, deps, b"%PDF-new", "x.pdf", "/d/download-a1b2/file")
         assert deps.writer.entries() == []
         assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == b"%PDF-new"
+
+
+class TestAFileThatIsNotStoredAsAPdf:
+    """A document made by hand may name any file. A replacement keeps the stored name, and the
+    name decides the content type: a PDF put under `notes.txt` was sent as text. So the panel
+    replaces only a file stored under a PDF's name."""
+
+    @staticmethod
+    def by_hand(paths, deps, stored: str) -> Path:
+        folder = write_document(
+            paths,
+            "by-hand-h4nd",
+            {"host": HOST, "path": "/by-hand", "file": stored, "title": "By hand"},
+            {stored: b"made by hand\n"},
+        )
+        deps.source.reconfigure()
+        return folder
+
+    @pytest.mark.parametrize(
+        "stored", ["notes.txt", "page.html", "scan.pdf.txt", "scan.pdf.gz", "pdf", "scan-pdf"]
+    )
+    async def test_it_is_replaced_by_hand(self, signed, deps, paths, stored):
+        folder = self.by_hand(paths, deps, stored)
+        html = (await signed.get("/d/by-hand-h4nd?lang=en")).text
+        assert 'action="/d/by-hand-h4nd/file"' not in html and 'type="file"' not in html
+        assert "This file is not a PDF. It was put there by hand" in html
+        # Everything else about it stays in the panel
+        for action in ("", "/secret", "/disable", "/delete"):
+            assert f'action="/d/by-hand-h4nd{action}"' in html
+        response = await upload(signed, deps, b"%PDF-new", "new.pdf", "/d/by-hand-h4nd/file")
+        assert response.status_code == 404 and response.text == "Not found\n"
+        assert (folder / stored).read_bytes() == b"made by hand\n"
+        assert document_of(paths, "by-hand-h4nd").filename is None
+        assert deps.writer.entries() == [] and list(paths.incoming_dir.iterdir()) == []
+        assert actions(paths) == []
+        form = {"csrf": csrf_of(deps, signed), "title": "Still mine", "host": HOST}
+        saved = await signed.post("/d/by-hand-h4nd", data={**form, "address": "/by-hand"})
+        assert saved.status_code == 303 and document_of(paths, "by-hand-h4nd").file == stored
+
+    @pytest.mark.parametrize("stored", ["scan.pdf", "Scan.PDF", "scan.Pdf", "a.b.pdf"])
+    async def test_a_pdfs_name_in_any_case_is_replaced_here(self, signed, deps, paths, stored):
+        folder = self.by_hand(paths, deps, stored)
+        html = (await signed.get("/d/by-hand-h4nd?lang=en")).text
+        assert 'action="/d/by-hand-h4nd/file"' in html and "This file is not a PDF." not in html
+        response = await upload(signed, deps, b"%PDF-new", "new.pdf", "/d/by-hand-h4nd/file")
+        assert response.status_code == 303
+        assert (folder / stored).read_bytes() == b"%PDF-new"
+        # What the rule is for: the new file goes out as a PDF
+        match = served(paths).match(HOST, "/by-hand")
+        assert isinstance(match, FileMatch) and media_type_for(match.path) == "application/pdf"
+
+    async def test_in_spanish(self, signed, deps, paths):
+        self.by_hand(paths, deps, "notes.txt")
+        html = (await signed.get("/d/by-hand-h4nd")).text
+        assert "Este archivo no es un PDF. Se puso a mano, y se sustituye a mano." in html
+
+    async def test_refused_before_a_byte_of_the_body_is_read(self, signed, deps, paths):
+        self.by_hand(paths, deps, "notes.txt")
+        read: list[bytes] = []
+
+        async def body() -> AsyncIterator[bytes]:
+            read.append(b"asked")
+            yield b"never"
+
+        response = await signed.post("/d/by-hand-h4nd/file", content=body(), headers=RAW)
+        assert response.status_code == 404 and read == []
+
+    async def test_a_name_that_changes_while_the_new_file_arrives(
+        self, signed, deps, paths, monkeypatch
+    ):
+        """Looked at again inside the last step, like everything a write depends on."""
+        from pdftunnel.panel import changes
+
+        folder = self.by_hand(paths, deps, "scan.pdf")
+        real = changes._receive
+
+        async def and_then_it_names_another_file(*args: Any) -> Any:
+            reader = await real(*args)
+            (folder / "notes.txt").write_bytes(b"made by hand\n")
+            (folder / "route.yaml").write_text(f"host: {HOST}\npath: /by-hand\nfile: notes.txt\n")
+            return reader
+
+        monkeypatch.setattr(changes, "_receive", and_then_it_names_another_file)
+        response = await upload(signed, deps, b"%PDF-new", "new.pdf", "/d/by-hand-h4nd/file")
+        assert response.status_code == 404
+        assert (folder / "notes.txt").read_bytes() == b"made by hand\n"
+        assert (folder / "scan.pdf").read_bytes() == b"made by hand\n"
+        assert deps.writer.entries() == [] and list(paths.incoming_dir.iterdir()) == []
 
 
 class TestSwitches:

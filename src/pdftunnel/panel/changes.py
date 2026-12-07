@@ -19,7 +19,13 @@ from starlette.requests import ClientDisconnect
 
 from pdftunnel.config.schema import Document
 from pdftunnel.panel.address import document_folder, trash_entry_name
-from pdftunnel.panel.files import ChangeError, TrashEntry, clean_file_name, secret_address
+from pdftunnel.panel.files import (
+    ChangeError,
+    TrashEntry,
+    clean_file_name,
+    secret_address,
+    stored_as_pdf,
+)
 from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY
 from pdftunnel.panel.pages import (
     PanelDeps,
@@ -304,6 +310,15 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             raise _Refused(not_found())
         return doc_id, document
 
+    def replaceable(raw_id: str) -> tuple[str, Document]:
+        """As `editable`, for a file stored under a PDF's name. The new file takes the stored
+        name, and the panel only takes PDFs: any other file was put there by hand, and is
+        replaced by hand."""
+        doc_id, document = editable(raw_id)
+        if not stored_as_pdf(document.file):
+            raise _Refused(not_found())
+        return doc_id, document
+
     def shown(request: Request, doc_id: str, **more: Any) -> Response:
         """The document's page with a problem on it, from the panel's own view of it."""
         entry = deps.source.documents.get(doc_id) or _fresh(deps).get(doc_id)
@@ -343,7 +358,7 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
     @app.post("/d/{raw_id}/file", include_in_schema=False)
     async def replace(request: Request, raw_id: str) -> Response:
         try:
-            doc_id, _ = editable(raw_id)
+            doc_id, _ = replaceable(raw_id)  # before a byte of the body is read
         except _Refused as refused:
             return refused.response
         names: list[str] = []
@@ -368,7 +383,7 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             return shown(request, doc_id, status=refusal.status, errors=errors)
         try:
             async with deps.changes:
-                doc_id, before = editable(raw_id)  # again: it may have gone meanwhile
+                doc_id, before = replaceable(raw_id)  # again: it may have changed meanwhile
                 stored = before.file or ""
                 reader_name = before.filename or stored
                 await asyncio.to_thread(

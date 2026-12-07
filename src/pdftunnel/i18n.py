@@ -91,6 +91,9 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.save": "Save",
         "panel.replace.title": "Replace the file",
         "panel.replace.submit": "Replace",
+        "panel.replace.by_hand": (
+            "This file is not a PDF. It was put there by hand, and it is replaced by hand."
+        ),
         "panel.actions.title": "More",
         "panel.secret.submit": "New secret address",
         "panel.enable.submit": "Switch on",
@@ -241,6 +244,9 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.save": "Guardar",
         "panel.replace.title": "Sustituir el archivo",
         "panel.replace.submit": "Sustituir",
+        "panel.replace.by_hand": (
+            "Este archivo no es un PDF. Se puso a mano, y se sustituye a mano."
+        ),
         "panel.actions.title": "Más",
         "panel.secret.submit": "Nueva dirección secreta",
         "panel.enable.submit": "Activar",

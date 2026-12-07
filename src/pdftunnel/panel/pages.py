@@ -18,7 +18,7 @@ from pdftunnel.config.schema import Config, Language
 from pdftunnel.i18n import words
 from pdftunnel.panel.actions import ActionLog
 from pdftunnel.panel.address import document_folder
-from pdftunnel.panel.files import Writer
+from pdftunnel.panel.files import Writer, stored_as_pdf
 from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY
 from pdftunnel.panel.limiter import SignInLimit
 from pdftunnel.panel.password import PasswordChecker, Verdict
@@ -180,7 +180,8 @@ def document_page(
     problem: str = "",
 ) -> HTMLResponse:
     """One document: its link, its settings as a form, its file, its switches. A folder
-    document is made by hand and has no form; a broken one can only go to the trash."""
+    document is made by hand and has no form; a broken one can only go to the trash. A file
+    that is not stored under a PDF's name is replaced by hand, not here."""
     texts = words_of(request, deps)
     document = entry.document
     # A broken document has one button, the trash: also when its route.yaml can be read (its
@@ -211,6 +212,7 @@ def document_page(
         opens=_counts(deps.paths).get(entry.id, 0),
         meaning=texts["panel.opens.meaning"].format(seconds=deps.source.config.cache.max_age),
         editable=editable,
+        replaceable=editable and document is not None and stored_as_pdf(document.file),
         switchable=whole,
         enabled=document is not None and document.enabled,
         # A pin can always be taken away; it can be set only where it would show

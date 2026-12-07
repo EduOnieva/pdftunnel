@@ -89,6 +89,13 @@ def clean_file_name(raw: str) -> str:
     return f"{stem}.pdf" if stem.strip("-") else "document.pdf"
 
 
+def stored_as_pdf(name: str | None) -> bool:
+    """Whether a document's file is stored under a PDF's name. Every file the panel stores
+    is; one put there by hand may not be. A replacement keeps the stored name and the name
+    decides the content type, so under `notes.txt` a new PDF would be sent as text."""
+    return name is not None and name.lower().endswith(".pdf")
+
+
 def secret_address() -> str:
     """A slash and 22 random characters: an address nobody can guess."""
     return "/" + "".join(secrets.choice(ALPHABET) for _ in range(SECRET_LENGTH))
