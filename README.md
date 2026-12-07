@@ -37,8 +37,8 @@ Cloudflare, and Cloudflare serves the visitors, with HTTPS and its cache in fron
 
 <p>
   <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/list-page.png" width="250" alt="A list page on a phone: a logo, a title, three links, and three cards, the first one pinned">
-  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-documents.png" width="250" alt="The panel on a phone: the documents of one host name, each with its link, its state and its opens">
-  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-new.png" width="250" alt="The panel's form for a new document: title, public name, a secret or a typed address">
+  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-documents.png" width="250" alt="The panel on a phone: a menu of four tabs, and the documents of one host name, newest first, each with its link, its state, its opens and a button to copy the link">
+  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-new.png" width="250" alt="The panel's form for a new document: title, a secret or a typed address, a short description, on the list page or not, and more options">
 </p>
 
 A list page, the panel's documents, and the form for a new one, on a phone. The names and

@@ -68,11 +68,11 @@ does the same.
 
 | Page | What it is |
 |---|---|
-| Documents | Every document, grouped by host name: title, link, on or off, on the list page or not, size, date, opens |
+| Documents | Every document, grouped by host name and newest first: title, link, on or off, on the list page or not, size, date, opens. A card opens its document, and has its own button to copy the link |
 | New document | Upload a PDF and choose its settings |
-| One document | Its link with a copy button, its settings, a new file, a new secret address, on / off, pin to the top of the list page, delete |
+| One document | Its link with a copy button; its state and opens with on / off and pin to the top of the list page; its settings; a new file; a new secret address; delete |
 | Trash | What was deleted or replaced, with the day each entry is removed for good |
-| Log | The last 200 things that were done, newest first |
+| Log | The last 200 things that were done, newest first, in the panel's language and with the document's title |
 
 The settings of a document:
 
@@ -88,6 +88,8 @@ The settings of a document:
 | On the list page | "No" also asks search engines to leave the document out |
 | Switched on | Off: the address answers "not found"; nothing is deleted |
 
+- The file name the reader sees, how it opens and the video link are under "More options" in
+  both forms. With one name in `hosts:`, the public name is not asked for.
 - An upload is read as it arrives and written straight to disk: it is never held in memory.
   A file that is not a PDF is refused at its first bytes, one that is too big at the byte that
   passes the limit, and a mistake in a text field before the file is read.

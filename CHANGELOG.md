@@ -73,6 +73,12 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   answer carries its own strict headers. It refuses to start without `panel.host`, without a
   password hash, or when `routes/` or `panel/` cannot be written. No tunnel entry may lead to
   its container; HTTPS is the job of whatever stands in front of it.
+- The panel's pages are laid out for a phone: a menu of four tabs with the open one marked;
+  the documents newest first, each card opening its document and with its own "Copy the link"
+  button; the less used settings (the reader's file name, how it opens, the video link) under
+  "More options"; on a document's page the state, the opens and the buttons to switch and pin
+  right under the link; and a log that says what was done in the panel's language, with the
+  document's title. With one name in `hosts:` the forms do not ask for the public name.
 - `pdftunnel hash-password` makes the line for `PANEL_PASSWORD_HASH`
   (`scrypt:n=65536,r=8,p=1:<salt>:<hash>`, one word): it asks twice at a silent prompt, or
   reads one line from a pipe. Give it to the panel through `FILE__PANEL_PASSWORD_HASH`.
