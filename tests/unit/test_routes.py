@@ -53,6 +53,11 @@ def test_download_name_defaults_to_the_file(table):
         ("127.0.0.1:8080", "127.0.0.1"),
         ("[::1]:8080", "[::1]"),
         (f"{HOST}:abc", f"{HOST}:abc"),
+        (f"{HOST}.", HOST),  # the name written in full: the same name
+        (f"{HOST}.:8080", HOST),
+        ("Docs.Example.COM.", HOST),
+        (f"{HOST}..", f"{HOST}."),  # one dot is dropped, not two
+        (".", ""),
         ("", ""),
         (None, ""),
         ("dócs.example.com", ""),
@@ -60,6 +65,37 @@ def test_download_name_defaults_to_the_file(table):
 )
 def test_request_host(host, expected):
     assert request_host(host) == expected
+
+
+def test_a_name_written_in_full_is_the_same_name(table):
+    """`docs.example.com.`, with the dot at its end, is what a browser sends when the address
+    was typed so. It chooses the same documents, and never another host name's."""
+    plain = table.match(HOST, "/docs/a.pdf")
+    assert plain is not None
+    assert table.match(f"{HOST}.", "/docs/a.pdf") == plain
+    assert table.match(f"{HOST}.:8080", "/docs/a.pdf") == plain
+    assert table.match(f"{OTHER}.", "/") == table.match(OTHER, "/")
+    assert table.match(f"{OTHER}.", "/docs/a.pdf") is None
+
+
+def test_the_longest_address_owns_its_part_working_or_not(paths):
+    """A folder document whose folder is missing answers "not found" for everything under its
+    address. The shorter one is not tried: it would start answering for another document's
+    part the moment that one's folder went missing, also for one that needs a login."""
+    (paths.routes_dir / "docs-d0c5" / "files" / "private").mkdir()
+    (paths.routes_dir / "docs-d0c5" / "files" / "private" / "x.pdf").write_bytes(PDF)
+    longer = write_document(
+        paths,
+        "private-pr2v",
+        {"host": HOST, "path": "/docs/private/", "dir": "files", "listing": True, "access": True},
+    )
+    table = build(paths)
+    assert table.match(HOST, "/docs/private/x.pdf") is None
+    assert table.match(HOST, "/docs/private/") is None
+    (longer / "files").mkdir()  # its folder arrives: still its own part, with its own files
+    assert table.match(HOST, "/docs/private/x.pdf") is None
+    listing = table.match(HOST, "/docs/private/")
+    assert isinstance(listing, ListingMatch) and listing.entry.id == "private-pr2v"
 
 
 def test_host_chooses_among_documents(table, paths):
@@ -70,7 +106,20 @@ def test_host_chooses_among_documents(table, paths):
 
 
 @pytest.mark.parametrize(
-    "host", ["nope.example.com", "", None, "example.com", "docs.example.com.", "docs", "*"]
+    "host",
+    [
+        "nope.example.com",
+        "",
+        None,
+        "example.com",
+        "docs.example.com..",
+        ".docs.example.com",
+        "docs.example.com.evil.example.",
+        ".",
+        "..",
+        "docs",
+        "*",
+    ],
 )
 def test_wrong_host(table, host):
     assert table.match(host, "/") is None

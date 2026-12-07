@@ -63,14 +63,15 @@ Match = FileMatch | ListingMatch
 
 
 def request_host(raw: str | None) -> str:
-    """The `Host` header as a host name: lower case, port removed. Empty when unusable."""
+    """The `Host` header as a host name: lower case, port removed, and without the one dot a
+    name written in full ends with (`docs.example.com.`). Empty when unusable."""
     if not raw or not raw.isascii():
         return ""
     host = raw.strip().lower()
     name, sep, port = host.rpartition(":")
     if sep and port.isdigit():
-        return name
-    return host
+        host = name
+    return host.removesuffix(".")
 
 
 def _safe_segments(rest: str) -> list[str] | None:

@@ -143,6 +143,15 @@ pinned: "2026-12-06T19:00:00Z"
 
 Notes:
 
+- **A name with a dot at its end** (`docs.example.com.`) is the same name written in full. A
+  request under it is served like one without the dot, and the dot is dropped where a name is
+  written here and in `config.yaml`. The panel is stricter: it answers under one spelling.
+- **The longest address owns its part.** With folder documents at `/docs/` and at
+  `/docs/private/`, everything under `/docs/private/` belongs to the second one, also while
+  its folder is missing: the answer is then "not found", never a file of the first one.
+- **A backslash in an address** works under its encoded form: the link of `path: /a\b` is
+  `/a%5Cb`, and that is what the panel shows. A browser turns a backslash that is typed into
+  a slash.
 - **The same address twice.** Only documents that are switched on compete for an address. Of
   two with the same `host` and `path`, the one whose id sorts first is served and the other is
   reported as broken. The panel never makes such a clash.

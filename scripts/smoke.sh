@@ -171,6 +171,11 @@ docker exec "$NAME" pdftunnel healthcheck && fail "healthcheck should fail" || t
 echo "== the log names the host in lower case"
 status="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: DOCS.Example.COM' "$BASE/docs/a.txt")"
 [ "$status" = 200 ] || fail "a Host header in upper case returned $status"
+# The name written in full, with its dot, is the same name; with two dots it is not
+status="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: docs.example.com.' "$BASE/docs/a.txt")"
+[ "$status" = 200 ] || fail "a Host header with a dot at its end returned $status"
+status="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: docs.example.com..' "$BASE/docs/a.txt")"
+[ "$status" = 404 ] || fail "a Host header with two dots at its end returned $status"
 logged ' GET docs.example.com/docs/a.txt 200 ' || fail "the host in the access log"
 logged ' GET docs.example.com/docs/a.txt%0A 404 ' || fail "the path in the access log"
 

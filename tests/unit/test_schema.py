@@ -64,6 +64,8 @@ class TestHostName:
             ("127.0.0.1", "127.0.0.1"),
             ("xn--caf-dma.example", "xn--caf-dma.example"),
             ("a" * 253, "a" * 253),
+            ("docs.example.com.", "docs.example.com"),  # written in full: the same name
+            ("Docs.Example.COM.", "docs.example.com"),
         ],
     )
     def test_accepts(self, raw, expected):
@@ -341,7 +343,23 @@ class TestConfig:
     def test_panel_edges(self, key, value):
         assert getattr(Config.model_validate({"panel": {key: value}}).panel, key) == value
 
-    @pytest.mark.parametrize("panel_host", ["docs.example.com", "docs.example.com:8443"])
+    def test_a_dot_at_the_end_of_a_name_is_dropped_wherever_a_name_is_written(self):
+        config = Config.model_validate(
+            {
+                "hosts": ["docs.example.com.", "other.example.org"],
+                "panel": {"host": "f.example.com."},
+            }
+        )
+        assert config.hosts == ["docs.example.com", "other.example.org"]
+        assert config.panel.host == "f.example.com"
+        with_port = Config.model_validate({"panel": {"host": "f.example.com.:8443"}})
+        assert with_port.panel.host == "f.example.com:8443"
+        document = Document(host="docs.example.com.", path="/x", file="a.pdf")
+        assert document.host == "docs.example.com"
+
+    @pytest.mark.parametrize(
+        "panel_host", ["docs.example.com", "docs.example.com:8443", "docs.example.com."]
+    )
     def test_panel_host_must_not_be_public(self, panel_host):
         with pytest.raises(ValidationError, match=r"panel\.host: must not be one of hosts:"):
             Config.model_validate({"hosts": [HOST], "panel": {"host": panel_host}})

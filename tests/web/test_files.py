@@ -6,7 +6,7 @@ from urllib.parse import quote
 import pytest
 
 from pdftunnel.web import create_app
-from tests.conftest import OTHER, PDF, write_document
+from tests.conftest import HOST, OTHER, PDF, write_document
 from tests.fakes.access import FakeKeys
 
 
@@ -251,7 +251,14 @@ async def test_a_file_that_goes_away_between_the_match_and_the_answer(client, de
 
 
 @pytest.mark.parametrize(
-    "host", ["nope.example.com", "example.com", "docs.example.com.evil.example", "127.0.0.1"]
+    "host",
+    [
+        "nope.example.com",
+        "example.com",
+        "docs.example.com.evil.example",
+        "docs.example.com..",
+        "127.0.0.1",
+    ],
 )
 async def test_wrong_host(client, host):
     response = await client.get("/", headers={"Host": host})
@@ -264,6 +271,27 @@ async def test_the_host_chooses_the_document(client):
     assert (await client.get("/download", headers={"Host": OTHER})).status_code == 404
     with_port = await client.get("/download", headers={"Host": "docs.example.com:8080"})
     assert with_port.status_code == 200
+    # The name written in full, with its dot: the same name, for a document and for a listing
+    in_full = await client.get("/download", headers={"Host": "docs.example.com."})
+    assert in_full.status_code == 200 and in_full.content == with_port.content
+    assert (
+        await client.get("/docs/", headers={"Host": "Docs.Example.com.:8080"})
+    ).status_code == 200
+    assert (await client.get("/download", headers={"Host": f"{OTHER}."})).status_code == 404
+
+
+async def test_a_backslash_in_an_address_answers_under_its_encoded_link(client, deps, paths):
+    """A browser turns a backslash that is typed into a slash, so the address works there
+    through its link only: the encoded one, which is what the panel shows and copies."""
+    from pdftunnel.web.pages import encoded_address
+
+    write_document(
+        paths, "back-b4ck", {"host": HOST, "path": "/a\\b", "file": "a.pdf"}, {"a.pdf": PDF}
+    )
+    deps.source.reconfigure()
+    assert encoded_address("/a\\b") == "/a%5Cb"
+    assert (await client.get("/a%5Cb")).status_code == 200
+    assert (await client.get("/a/b")).status_code == 404  # what a typed backslash becomes
 
 
 async def test_without_any_forwarded_header(client):

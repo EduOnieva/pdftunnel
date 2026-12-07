@@ -127,6 +127,10 @@ Work towards 2.0, a breaking release. A 1.x `/config` folder does not start unde
   line break in a `path` is now a broken document.
 - An address that no part of the application takes gets the same plain "Not found" as every
   other one; in 1.x a request target that was not a path got FastAPI's JSON answer.
+- A host name written in full, with a dot at its end (`docs.example.com.`), is the same name:
+  a request under it is served, and the dot is dropped where a name is written in
+  `config.yaml` and `route.yaml`. In 1.x it was a foreign name, "not found". The panel still
+  answers under one spelling only.
 - The name a reader saves, for a document without `filename`, is the name that was asked. In
   1.x a link made by hand (`now.pdf -> v2.pdf`) gave the name of the file it leads to,
   `v2.pdf`: a name the owner never published.

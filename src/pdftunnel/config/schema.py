@@ -66,7 +66,9 @@ def check_host_name(raw: str) -> str:
         raise ValueError(
             "write a name with other letters in its ASCII form (xn--...), as a browser sends it"
         )
-    host = raw.strip().lower()
+    # The dot a name written in full ends with is dropped, as it is from a request's Host
+    # header: both spellings are one name
+    host = raw.strip().lower().removesuffix(".")
     if not _HOST_NAME.fullmatch(host):
         raise ValueError(
             "must be a host name such as docs.example.com, without scheme, port or path"
