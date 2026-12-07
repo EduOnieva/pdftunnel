@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.0 - 2026-12-07
 
-Work towards 2.0, a breaking release. A 1.x `/config` folder does not start under it.
+A breaking release. A 1.x `/config` folder does not start under it: `pdftunnel migrate`
+converts it, and the wiki's Upgrading page gives the steps. Pin a running 1.x container to
+`eduonieva/pdftunnel:1.1` before pulling `latest`.
 
 ### Breaking
 - One folder per document: `routes/<id>/` holds the document's file and its own
