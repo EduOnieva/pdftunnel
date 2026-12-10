@@ -74,6 +74,8 @@ class TestPage:
             ({"title": "T", "logo": "../logo.png"}, "logo: must be a picture in site/"),
             ({"title": "T", "logo": "logo.gif"}, "logo: must be a picture in site/"),
             ({"title": "T", "logo": "pages.yaml"}, "logo: must be a picture in site/"),
+            ({"title": "T", "logo_dark": "a/dark.png"}, "logo_dark: must be a picture in site/"),
+            ({"title": "T", "logo_dark": "dark.png"}, "logo_dark: needs logo as well"),
             ({"title": "T", "image": "preview.svg"}, "image: must be PNG, JPEG or WebP"),
             ({"title": "T", "image": "preview.SVG"}, "image: must be PNG, JPEG or WebP"),
             (
@@ -98,6 +100,27 @@ class TestPage:
             (
                 {"title": "T", "links": [{"name": "N", "url": "https://s.example", "icon": "x"}]},
                 "links[0].icon: must be a picture",
+            ),
+            (
+                {
+                    "title": "T",
+                    "links": [{"name": "N", "url": "https://s.example", "icon_dark": "d.svg"}],
+                },
+                "links[0].icon_dark: needs icon as well",
+            ),
+            (
+                {
+                    "title": "T",
+                    "links": [
+                        {
+                            "name": "N",
+                            "url": "https://s.example",
+                            "icon": "n.svg",
+                            "icon_dark": "../d.svg",
+                        }
+                    ],
+                },
+                "links[0].icon_dark: must be a picture",
             ),
             (
                 {"title": "T", "links": [{"name": "N", "url": "https://s.example"}] * 9},
@@ -129,6 +152,28 @@ class TestPage:
             }
         )
         assert page.pictures() == [("logo", "logo.png"), ("links[0].icon", "n.svg")]
+
+    def test_pictures_of_the_dark_look(self):
+        link = {"name": "N", "url": "https://s.example", "icon": "n.svg", "icon_dark": "d.svg"}
+        page = Page.model_validate(
+            {"title": "T", "logo": "logo.png", "logo_dark": "dark.png", "links": [link]}
+        )
+        assert page.pictures() == [
+            ("logo", "logo.png"),
+            ("logo_dark", "dark.png"),
+            ("links[0].icon", "n.svg"),
+            ("links[0].icon_dark", "d.svg"),
+        ]
+
+    def test_a_refused_light_picture_is_one_line_not_two(self):
+        # The dark one has nothing to add when the light one is the mistake
+        lines = problems_of({"title": "T", "logo": "logo.gif", "logo_dark": "dark.png"})
+        assert len(lines) == 1 and "logo: must be a picture in site/" in lines[0]
+
+    def test_a_2_0_block_is_a_2_1_block(self):
+        link = {"name": "N", "url": "https://s.example", "icon": "n.svg"}
+        page = Page.model_validate({"title": "T", "logo": "logo.png", "links": [link]})
+        assert page.logo_dark is None and page.links[0].icon_dark is None
 
 
 @pytest.mark.parametrize(

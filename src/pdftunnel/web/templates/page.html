@@ -20,8 +20,8 @@
   {% if not page.search_engines %}
   <meta name="robots" content="noindex">
   {% endif %}
-  {% if logo %}
-  <link rel="icon" href="{{ asset_prefix }}/site/{{ logo }}">
+  {% if tab_icon %}
+  <link rel="icon" href="{{ asset_prefix }}/site/{{ tab_icon }}">
   {% endif %}
   <link rel="stylesheet" href="{{ asset_prefix }}/page.css">
   <style>{{ variables|safe }}</style>
@@ -32,8 +32,8 @@
 <body>
 <div class="page">
   <header class="head">
-    {% if logo %}
-    <img class="logo" src="{{ asset_prefix }}/site/{{ logo }}" alt="">
+    {% if logo.src %}
+    {% if logo.dark %}<picture><source srcset="{{ asset_prefix }}/site/{{ logo.dark }}" media="(prefers-color-scheme: dark)">{% endif %}<img class="logo" src="{{ asset_prefix }}/site/{{ logo.src }}" alt="">{% if logo.dark %}</picture>{% endif %}
     {% endif %}
     <h1>{{ page.title }}</h1>
     {% if page.intro %}
@@ -44,7 +44,7 @@
       <div class="row">
       {% for link in links %}
       <a class="button{% if loop.first %} primary{% endif %}" href="{{ link.url }}" target="_blank" rel="noopener noreferrer">
-        {% if link.icon %}<img src="{{ asset_prefix }}/site/{{ link.icon }}" alt="" width="24" height="24">{% endif %}
+        {% if link.icon.src %}{% if link.icon.dark %}<picture><source srcset="{{ asset_prefix }}/site/{{ link.icon.dark }}" media="(prefers-color-scheme: dark)">{% endif %}<img src="{{ asset_prefix }}/site/{{ link.icon.src }}" alt="" width="24" height="24">{% if link.icon.dark %}</picture>{% endif %}{% endif %}
         <span>{{ link.text }}</span>
         {% if loop.first %}<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>{% endif %}
       </a>

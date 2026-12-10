@@ -7,7 +7,7 @@ the changelog.
 
 - Nothing decided yet.
 
-## Left out of 2.0 on purpose
+## Ideas
 
 - Other file types than PDF in the panel.
 - Folder documents made and filled in the panel.
@@ -23,3 +23,8 @@ the changelog.
 - A time limit for a connection that is opened and never sends its request. The server
   library has none; the panel only ends a request whose body stops arriving. What stands in
   front ends the other wait.
+- In the panel's "New document" form, the address choice opens on "I type the address", not
+  on "Create a secret address".
+- `check-config` says nothing about colours or missing pictures of a list page that is
+  broken for another reason. It should print those lines too.
+- A way to look at a list page before its host name is public.

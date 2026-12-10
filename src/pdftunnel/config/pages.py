@@ -13,7 +13,16 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Self
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from pdftunnel.config.loader import (
     SettledFile,
@@ -44,6 +53,7 @@ docs.example.com:
   description: Free guides in PDF.   # for search engines and link previews. Default: intro
   language: en                       # en | es. Default: site.language of config.yaml
   logo: logo.png                     # a picture in site/: above the title, and the tab's icon
+  logo_dark: logo-dark.png           # the logo above the title in the dark look. Default: logo
   image: preview.png                 # a picture in site/ for link previews: PNG, JPEG or WebP
   theme: auto                        # auto (follows the device) | light | dark
   colors:                            # any of: accent, background, card, text, muted, border
@@ -55,6 +65,7 @@ docs.example.com:
       url: https://social.example/someone   # starts with https://
       text: Follow me on Example Social     # the button's text. Default: the name
       icon: social.svg               # a picture in site/, shown as it is
+      icon_dark: social-dark.svg     # the icon in the dark look. Default: icon
     - name: Example Video
       url: https://video.example/@someone
   labels:                            # the page's two fixed texts. Default: by language
@@ -90,6 +101,14 @@ def _color(value: str) -> str:
 
 def _line(longest: int) -> AfterValidator:
     return AfterValidator(lambda value: check_one_line(value, longest=longest))
+
+
+def _needs_light(value: str | None, info: ValidationInfo, light: str) -> str | None:
+    # The light picture is the fallback, so a dark one alone has nothing to fall back to. When
+    # the light one is itself refused it is not in `info.data`, and that line says enough
+    if value is not None and light in info.data and info.data[light] is None:
+        raise ValueError(f"needs {light} as well")
+    return value
 
 
 Picture = Annotated[str, AfterValidator(_picture)]
@@ -129,6 +148,12 @@ class PageLink(BaseModel):
     url: Annotated[str, AfterValidator(check_https_url)]
     text: Annotated[str, _line(60)] | None = None
     icon: Picture | None = None
+    icon_dark: Picture | None = None  # in the dark look; `icon` is the fallback
+
+    @field_validator("icon_dark")
+    @classmethod
+    def dark_icon_has_a_fallback(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _needs_light(value, info, "icon")
 
     @property
     def label(self) -> str:
@@ -152,6 +177,7 @@ class Page(BaseModel):
     description: Annotated[str, _line(300)] | None = None
     language: Language | None = None  # default: site.language
     logo: Picture | None = None
+    logo_dark: Picture | None = None  # in the dark look; `logo` is the fallback
     image: Picture | None = None
     theme: Theme = Theme.AUTO
     colors: PageColors = Field(default_factory=PageColors)
@@ -163,6 +189,11 @@ class Page(BaseModel):
     search_engines: bool = True
     footer: Annotated[str, _line(200)] | None = None
 
+    @field_validator("logo_dark")
+    @classmethod
+    def dark_logo_has_a_fallback(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _needs_light(value, info, "logo")
+
     @model_validator(mode="after")
     def previews_read_no_svg(self) -> Self:
         # The sites that draw link previews do not read SVG
@@ -172,8 +203,9 @@ class Page(BaseModel):
 
     def pictures(self) -> list[tuple[str, str]]:
         """Every picture the page names: (place, name)."""
-        named = [("logo", self.logo), ("image", self.image)]
-        named += [(f"links[{i}].icon", link.icon) for i, link in enumerate(self.links)]
+        named = [("logo", self.logo), ("logo_dark", self.logo_dark), ("image", self.image)]
+        for i, link in enumerate(self.links):
+            named += [(f"links[{i}].icon", link.icon), (f"links[{i}].icon_dark", link.icon_dark)]
         return [(place, name) for place, name in named if name is not None]
 
 

@@ -24,6 +24,7 @@ docs.example.com:
   description: Free guides in PDF.
   language: en
   logo: logo.png
+  logo_dark: logo-dark.png
   image: preview.png
   theme: auto
   colors:
@@ -35,6 +36,7 @@ docs.example.com:
       url: https://social.example/someone
       text: Follow me on Example Social
       icon: social.svg
+      icon_dark: social-dark.svg
     - name: Example Video
       url: https://video.example/@someone
   labels:
@@ -56,6 +58,7 @@ once: with the same name twice, YAML keeps the last block and says nothing.
 | `description` | `intro`, then `title` | For search engines and link previews. Up to 300 |
 | `language` | `site.language` | `en` or `es` |
 | `logo` | | A picture in `site/`: above the title, 72 px high, and the tab's icon |
+| `logo_dark` | `logo` | A picture in `site/`: the logo above the title in the dark look. Needs `logo`. Since 2.1 |
 | `image` | | A picture in `site/` for link previews. PNG, JPEG or WebP, not SVG |
 | `theme` | `auto` | `auto` follows the device; `light`; `dark` |
 | `colors` | see below | Any of `accent`, `background`, `card`, `text`, `muted`, `border`, each written `"#RRGGBB"` |
@@ -65,6 +68,7 @@ once: with the same name twice, YAML keeps the last block and says nothing.
 | `links[].url` | required | Starts with `https://`. Up to 500 characters |
 | `links[].text` | the name | The button's text. Up to 60 |
 | `links[].icon` | | A picture in `site/`, 24 px, shown exactly as the file is |
+| `links[].icon_dark` | `icon` | A picture in `site/`: the icon in the dark look. Needs `icon`. Since 2.1 |
 | `labels.video` | by language | The text of a card's video link. Up to 20 |
 | `labels.empty` | by language | Shown when no document is on the page. Up to 120 |
 | `order` | `newest` | `newest`, `oldest` (by the day the document was made) or `title` |
@@ -142,8 +146,8 @@ a lock.
 
 ## The pictures
 
-`logo`, `image` and a link's `icon` name files that you put into `config/site/`, next to
-`pages.yaml`:
+`logo`, `logo_dark`, `image` and a link's `icon` and `icon_dark` name files that you put into
+`config/site/`, next to `pages.yaml`:
 
 - a plain file name: letters, digits, `.`, `_` and `-`, up to 100 characters, starting
   with a letter or a digit;
@@ -153,6 +157,29 @@ They are served at `/_pdftunnel/site/<name>`. Nothing else in that folder is ser
 `pages.yaml` itself never is. A picture that is named but is not there is left out (no logo,
 a button without its icon) and reported in the log and by `check-config`; the page still
 works. A picture that arrives later is on the page at the next visit.
+
+### A second picture for the dark look
+
+A picture is shown exactly as the file is, in both looks. One that fits the light look can
+vanish in the dark one: a dark logo on a dark background, a white icon on a light button. Give
+such a picture a second file with `logo_dark` or a link's `icon_dark`:
+
+| `theme` | What the page shows |
+|---|---|
+| `light` | `logo` and `icon` only |
+| `dark` | `logo_dark` and `icon_dark`; where there is none, `logo` and `icon` |
+| `auto` | The visitor's browser takes the dark file when the device asks for the dark look, and the other one otherwise. It fetches one of the two |
+
+- `logo` and `icon` are the fallback, so `logo_dark` needs `logo` and `icon_dark` needs `icon`:
+  the dark key alone is a problem of the block.
+- A dark picture that is named but is not in `site/` is reported, and the page shows the other
+  one in its place. With `theme: auto`, a picture whose `logo` or `icon` file is not there is
+  left out in both looks: a browser without a dark look would have nothing to show.
+- The large button is in your accent colour in both looks. An icon there must read on
+  `colors.accent` and on `colors_dark.accent`.
+- **The tab's icon is always `logo`.** Browsers do not agree on a second tab icon. An SVG logo
+  can carry its own `@media (prefers-color-scheme: dark)` rule, which some browsers follow in
+  the tab.
 
 ### Icons of social networks
 

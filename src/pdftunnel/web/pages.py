@@ -187,6 +187,17 @@ def list_page(deps: WebDeps, host: str, page: Page) -> HTMLResponse:
         # Looked at for every visit: a picture that arrives later is on the next one
         return name if name and site_picture(deps.site_dir, name) is not None else ""
 
+    def by_look(light_name: str | None, dark_name: str | None) -> dict[str, str]:
+        """The picture the page names, and the one a browser takes in its place in the dark
+        look. Only `auto` leaves that choice to the browser; a fixed theme names one."""
+        light, dark = picture(light_name), picture(dark_name)
+        if page.theme is Theme.DARK:
+            return {"src": dark or light, "dark": ""}
+        if page.theme is Theme.LIGHT or dark == light:
+            return {"src": light, "dark": ""}
+        # Without the light one there is no picture: it is what an old browser falls back to
+        return {"src": light, "dark": dark if light else ""}
+
     variables, color_scheme = _variables(page)
     html = _env.get_template("page.html").render(
         language=language.value,
@@ -198,10 +209,16 @@ def list_page(deps: WebDeps, host: str, page: Page) -> HTMLResponse:
         page=page,
         host=host,
         description=page.description or page.intro or page.title,
-        logo=picture(page.logo),
+        tab_icon=picture(page.logo),
+        logo=by_look(page.logo, page.logo_dark),
         image=picture(page.image),
         links=[
-            {"name": link.name, "url": link.url, "text": link.label, "icon": picture(link.icon)}
+            {
+                "name": link.name,
+                "url": link.url,
+                "text": link.label,
+                "icon": by_look(link.icon, link.icon_dark),
+            }
             for link in page.links
         ],
         cards=_cards(deps, host, page),

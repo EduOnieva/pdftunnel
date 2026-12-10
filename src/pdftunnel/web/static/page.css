@@ -15,6 +15,9 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:800;letter-spacing:-.02em
 .links .row{display:flex;flex-wrap:wrap;justify-content:center;margin:-6px}
 .button{flex:1 1 140px;display:flex;align-items:center;justify-content:center;min-height:48px;margin:6px;padding:8px 16px;border:1px solid var(--border);border-radius:14px;background:var(--card);font-weight:600;text-decoration:none}
 .button.primary{flex-basis:100%;min-height:54px;padding:8px 20px;border-color:transparent;border-radius:16px;background:var(--accent);color:var(--accent-text);font-size:17px;font-weight:700}
+/* A picture with a second file for the dark look: the box around it takes no part in the layout */
+.head picture{display:block}
+.button picture{flex:none;display:flex}
 .button img{flex:none;width:24px;height:24px;margin-right:10px;object-fit:contain}
 .button svg{flex:none;margin-left:10px}
 main{margin-top:40px}

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+- On the list page, a second picture for the dark look: `logo_dark` and a link's `icon_dark` in
+  `site/pages.yaml`, both optional. A picture is shown exactly as the file is, so a dark logo
+  vanished on the dark background and a white icon on a light button. With `theme: auto` the
+  visitor's browser takes the dark file when the device asks for the dark look; `light` shows
+  only `logo` and `icon`; `dark` shows the dark ones. `logo` and `icon` are the fallback: a dark
+  picture that is not in `site/` is reported and the other one is shown, and a dark key without
+  its light one is a problem of the block. The tab's icon stays `logo`.
+
 ### Changed
 - The weekly rebuild of the release tags runs on Tuesdays at 04:23 UTC; it was on Mondays.
 

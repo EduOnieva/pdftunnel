@@ -420,6 +420,103 @@ async def test_the_head(client, site, paths, deps):
     assert '<meta property="og:description" content="D">' in (await client.get("/")).text
 
 
+DARK_SOURCE = '<source srcset="/_pdftunnel/site/{}" media="(prefers-color-scheme: dark)">'
+
+
+def dark_pages(theme: str) -> dict[str, Any]:
+    link = {"name": "S", "url": "https://social.example/me", "icon": "icon.svg"}
+    link["icon_dark"] = "icon-dark.svg"
+    block = {"title": "T", "theme": theme, "logo": "logo.png", "logo_dark": "logo-dark.png"}
+    return {HOST: {**block, "links": [link]}}
+
+
+class TestThePicturesOfTheDarkLook:
+    @pytest.fixture
+    def pictures(self, site, paths):
+        for name in ("logo.png", "logo-dark.png"):
+            paths.site_dir.joinpath(name).write_bytes(PNG)
+        for name in ("icon.svg", "icon-dark.svg"):
+            paths.site_dir.joinpath(name).write_bytes(SVG)
+        return paths
+
+    async def test_auto_leaves_the_choice_to_the_browser(self, client, pictures, deps):
+        reload(deps, pictures, dark_pages("auto"))
+        html = (await client.get("/")).text
+        assert (
+            f"<picture>{DARK_SOURCE.format('logo-dark.png')}"
+            '<img class="logo" src="/_pdftunnel/site/logo.png" alt=""></picture>'
+        ) in html
+        assert (
+            f"<picture>{DARK_SOURCE.format('icon-dark.svg')}"
+            '<img src="/_pdftunnel/site/icon.svg" alt="" width="24" height="24"></picture>'
+        ) in html
+        # The tab's icon stays the logo: browsers do not agree on a second one
+        assert '<link rel="icon" href="/_pdftunnel/site/logo.png">' in html
+        assert html.count('rel="icon"') == 1
+
+    async def test_light_names_only_the_light_pictures(self, client, pictures, deps):
+        reload(deps, pictures, dark_pages("light"))
+        html = (await client.get("/")).text
+        assert "<picture" not in html and "-dark." not in html
+        assert '<img class="logo" src="/_pdftunnel/site/logo.png" alt="">' in html
+        assert '<img src="/_pdftunnel/site/icon.svg" alt="" width="24" height="24">' in html
+
+    async def test_dark_names_only_the_dark_pictures(self, client, pictures, deps):
+        reload(deps, pictures, dark_pages("dark"))
+        html = (await client.get("/")).text
+        assert "<picture" not in html and "icon.svg" not in html
+        assert '<img class="logo" src="/_pdftunnel/site/logo-dark.png" alt="">' in html
+        assert '<img src="/_pdftunnel/site/icon-dark.svg" alt="" width="24" height="24">' in html
+        assert '<link rel="icon" href="/_pdftunnel/site/logo.png">' in html
+
+    @pytest.mark.parametrize("theme", ["auto", "dark"])
+    async def test_a_dark_picture_that_is_not_there_falls_back(self, client, pictures, deps, theme):
+        pictures.site_dir.joinpath("logo-dark.png").unlink()
+        pictures.site_dir.joinpath("icon-dark.svg").unlink()
+        reload(deps, pictures, dark_pages(theme))
+        html = (await client.get("/")).text
+        assert "<picture" not in html and "-dark." not in html
+        assert '<img class="logo" src="/_pdftunnel/site/logo.png" alt="">' in html
+        assert '<img src="/_pdftunnel/site/icon.svg" alt="" width="24" height="24">' in html
+        # It arrives later: on the page at the next visit, with no change to pages.yaml
+        pictures.site_dir.joinpath("logo-dark.png").write_bytes(PNG)
+        assert "logo-dark.png" in (await client.get("/")).text
+
+    async def test_without_the_light_one_auto_shows_no_picture(self, client, pictures, deps):
+        """The light picture is what a browser without a dark look shows: a page cannot name
+        the dark one alone. With `theme: dark` there is no such browser to think of."""
+        pictures.site_dir.joinpath("logo.png").unlink()
+        pictures.site_dir.joinpath("icon.svg").unlink()
+        reload(deps, pictures, dark_pages("auto"))
+        html = (await client.get("/")).text
+        assert "<img" not in html and "<source" not in html and 'rel="icon"' not in html
+        reload(deps, pictures, dark_pages("dark"))
+        html = (await client.get("/")).text
+        assert '<img class="logo" src="/_pdftunnel/site/logo-dark.png" alt="">' in html
+
+    async def test_the_same_file_for_both_looks_is_one_picture(self, client, pictures, deps):
+        pages = dark_pages("auto")
+        pages[HOST]["logo_dark"] = "logo.png"
+        reload(deps, pictures, pages)
+        html = (await client.get("/")).text
+        assert '<img class="logo" src="/_pdftunnel/site/logo.png" alt="">' in html
+        assert html.count("<picture>") == 1  # the icon's
+
+    async def test_a_link_out_of_site_is_no_dark_picture(self, client, pictures, deps, tmp_path):
+        (tmp_path / "outside.png").write_bytes(PNG)
+        pictures.site_dir.joinpath("logo-dark.png").unlink()
+        pictures.site_dir.joinpath("logo-dark.png").symlink_to(tmp_path / "outside.png")
+        reload(deps, pictures, dark_pages("auto"))
+        assert "logo-dark.png" not in (await client.get("/")).text
+
+    async def test_every_address_stays_on_this_host(self, client, pictures, deps):
+        reload(deps, pictures, dark_pages("auto"))
+        page = parse((await client.get("/")).text)
+        sources = [attrs["srcset"] for tag, attrs in page.found if tag == "source"]
+        assert sources == ["/_pdftunnel/site/logo-dark.png", "/_pdftunnel/site/icon-dark.svg"]
+        assert page.scripts == 0
+
+
 async def test_no_script_and_no_other_origin(client, site, paths, deps, tmp_path):
     paths.site_dir.joinpath("logo.png").write_bytes(PNG)
     paths.site_dir.joinpath("icon.svg").write_bytes(SVG)

@@ -281,6 +281,7 @@ def test_print_example_pages(capsys):
     assert main(["print-example-pages"]) == 0
     out = capsys.readouterr().out
     assert out == EXAMPLE_PAGES and "the same name twice" in out
+    assert "logo_dark:" in out and "icon_dark:" in out
 
 
 def test_check_config_lists_the_pages(monkeypatch, paths, capsys):
@@ -300,6 +301,24 @@ def test_check_config_lists_the_pages(monkeypatch, paths, capsys):
     assert f"  site/pages.yaml: {HOST}: logo: logo.png is not in site/\n" in out
     assert f"  warning: {HOST}, light look: link colour on card has a contrast of 1.2" in out
     assert "under 4.5" in out
+
+
+def test_check_config_names_a_missing_picture_of_the_dark_look(monkeypatch, paths, capsys):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    paths.config_file.write_text(CONFIG)
+    paths.site_dir.mkdir()
+    (paths.site_dir / "logo.png").write_bytes(b"png")
+    (paths.site_dir / "n.svg").write_bytes(b"<svg/>")
+    paths.pages_file.write_text(
+        f"{HOST}:\n  title: Guides\n  logo: logo.png\n  logo_dark: dark.png\n"
+        "  links:\n    - {name: N, url: 'https://s.example/', icon: n.svg, icon_dark: d.svg}\n"
+    )
+    assert main(["check-config"]) == 0
+    out = capsys.readouterr().out
+    assert "List pages: 1 working, 0 broken\n" in out
+    assert f"  site/pages.yaml: {HOST}: logo_dark: dark.png is not in site/\n" in out
+    assert f"  site/pages.yaml: {HOST}: links[0].icon_dark: d.svg is not in site/\n" in out
+    assert "logo: logo.png is not" not in out
 
 
 def test_check_config_with_a_broken_pages_file(monkeypatch, paths, capsys):
