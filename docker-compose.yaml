@@ -1,4 +1,4 @@
-# pdftunnel 2.0: two containers from one image.
+# pdftunnel 2: two containers from one image.
 #
 #   pdftunnel        the public side: serves the documents under ./config/routes through a
 #                    Cloudflare Tunnel. It only reads them.

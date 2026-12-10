@@ -20,8 +20,10 @@ Cloudflare, and Cloudflare serves the visitors, with HTTPS and its cache in fron
   one. A tunnel entry at Cloudflare is made once per host name; a new document needs nothing
   there.
 - **A list page per host name.** A page at `/` that shows the documents you tick as cards,
-  with your title, colours and links, and up to three of them pinned on top. No JavaScript,
-  nothing loaded from another site.
+  with your title, colours and links, and up to three of them pinned on top. A light and a
+  dark look, each with its own logo and icons if you give them, and your own stylesheet with
+  your own font and a picture behind the page. No JavaScript, nothing loaded from another
+  site.
 - **Secret links.** An address nobody can guess shares a document with whoever has the link,
   no login. Documents that are not on a list page ask search engines to stay away.
 - **The right headers.** PDFs open in the browser under the name you choose, accents
@@ -178,9 +180,11 @@ page has the password, the mounts, the trash, the log and how to end every sessi
 
 A host name with a block in `config/site/pages.yaml` gets a page at `/` that shows its
 listed documents as cards. `pdftunnel print-example-pages` prints a commented example with
-every key. The wiki's
-[The list page](https://github.com/EduOnieva/pdftunnel/wiki/The-list-page) page has the rest,
-including where your pictures go: pdftunnel ships no logos of social networks.
+every key, and `pdftunnel print-page --host <name> > page.html` prints a page as one file, to
+look at it before its host name is public. The wiki's
+[The list page](https://github.com/EduOnieva/pdftunnel/wiki/The-list-page) page has the rest:
+where your pictures go (pdftunnel ships no logos of social networks), a second picture for
+the dark look, and what your own stylesheet can do, with fonts and pictures from `site/`.
 
 ## Cloudflare
 
@@ -226,13 +230,14 @@ Home Assistant.
   `site/`, `state/counters.json` and `panel/`. Back that folder up and the containers are
   disposable. A backup can leave out `routes/.incoming/` and `panel/secret.key`.
 - **Updating.** `docker compose pull && docker compose up -d`. Image tags follow the
-  branches: `latest` is `main`, which moves at releases; `2.0` pins a release and `2` its
+  branches: `latest` is `main`, which moves at releases; `2.1` pins a release and `2` its
   newest; `develop` is the `develop` branch. On Docker Hub (`eduonieva/pdftunnel`) and GHCR
   (`ghcr.io/eduonieva/pdftunnel`), for amd64 and arm64. The release tags are rebuilt every
   Tuesday from the same code, so fixes in the base image arrive with a `pull`, and so does
   the newest cloudflared.
 - **CLI.** `docker exec pdftunnel pdftunnel check-config | list | print-config |
-  print-example-config | print-example-pages | token | healthcheck`, and on their own
+  print-page | print-example-config | print-example-pages | token | healthcheck`, and on
+  their own
   `hash-password` and `migrate`. `check-config` and `list` print every address, the secret
   ones too.
 - **Something wrong.** The wiki's
@@ -240,6 +245,8 @@ Home Assistant.
   message by message.
 
 ## Upgrading from 1.x
+
+From 2.0 to 2.1 there is nothing to do: a 2.0 `config/` folder works unchanged.
 
 2.0 is a breaking release: a 1.x `config/` folder does not start under it. First pin the
 running container to `eduonieva/pdftunnel:1.1`, because `latest` now means 2.0. Then

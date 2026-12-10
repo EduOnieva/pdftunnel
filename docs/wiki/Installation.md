@@ -177,7 +177,7 @@ with `http://` and the port.
 | Tag | Tracks |
 |---|---|
 | `latest` | the `main` branch, which moves at releases |
-| `2.0`, `2` | a release, and the newest release of that major |
+| `2.1`, `2` | a release, and the newest release of that major |
 | `develop` | the `develop` branch, where changes land first |
 
 `docker compose pull && docker compose up -d` updates. The release tags are rebuilt every
@@ -189,9 +189,9 @@ repository's *Actions* tab, choose *Release*, *Run workflow* on `main`, wait a f
 Images are published for amd64 and arm64, on Docker Hub (`eduonieva/pdftunnel`) and GHCR
 (`ghcr.io/eduonieva/pdftunnel`), with provenance and an SBOM.
 
-The tag `1.1` is no longer rebuilt once 2.0 is released: the rebuild follows `main`. A
-container that stays on `1.1` keeps the cloudflared and the Alpine packages of its last build
-([[Upgrading]]).
+An older release tag (`2.0`, `1.1`) is no longer rebuilt once a newer release is out: the
+rebuild follows `main`. A container that stays on such a tag keeps the cloudflared and the
+Alpine packages of its last build ([[Upgrading]]).
 
 ## Portainer
 

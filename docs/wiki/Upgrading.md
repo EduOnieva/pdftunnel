@@ -1,4 +1,14 @@
-# Upgrading from 1.x
+# Upgrading
+
+**From 2.0 to 2.1 there is nothing to do.** A 2.0 `config/` folder works unchanged: pull the
+image and start it. Everything new is optional (the
+[changelog](https://github.com/EduOnieva/pdftunnel/blob/main/CHANGELOG.md) has the list). One
+thing the other way round: a `pages.yaml` that uses a key of 2.1 (`logo_dark`, `icon_dark`)
+breaks that host name's page under a 2.0 image, so pull first, then add the keys.
+
+The rest of this page is the step from 1.x.
+
+## From 1.x
 
 2.0 is a breaking release. A 1.x `config/` folder does not start under 2.0: `config.yaml` is
 refused with lines that say where each key moved. `pdftunnel migrate` turns the folder into

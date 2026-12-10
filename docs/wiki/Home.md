@@ -13,9 +13,10 @@ the quick start, the tables of settings. This wiki holds the longer guides.
 - [[Cloudflare]]: the tunnel and its entries, the cache and the Cache Rule, Cloudflare Access.
 - [[Configuration]]: every environment variable, `config.yaml`, `route.yaml`.
 - [[The panel]]: the password, where it must and must not be reachable, the trash, the log.
-- [[The list page]]: `pages.yaml` with every key, the pictures, search engines.
+- [[The list page]]: `pages.yaml` with every key, the pictures, search engines, your own
+  stylesheet and fonts.
 - [[Behind a reverse proxy]]: without the built-in connector, and the visitor's address.
-- [[Upgrading]]: `pdftunnel migrate`, and the way back.
+- [[Upgrading]]: from 2.0, nothing to do; from 1.x, `pdftunnel migrate` and the way back.
 
 ## Running it
 
