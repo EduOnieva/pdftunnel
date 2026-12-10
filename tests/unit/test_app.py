@@ -157,6 +157,18 @@ async def test_run_serves_reloads_and_stops_on_sigterm(paths, monkeypatch, caplo
         assert (await client.get("/")).headers["content-type"] == "application/pdf"
         assert await status_of("/", OTHER) == 200
 
+        # The owner's stylesheet: in site/, or in the 2.0 place, which comes first. No restart
+        assert await status_of("/_pdftunnel/custom.css") == 404
+        paths.site_dir.mkdir(exist_ok=True)
+        paths.site_custom_css.write_text("h1{color:red}")
+        assert (await client.get("/_pdftunnel/custom.css")).text == "h1{color:red}"
+        assert await status_of("/_pdftunnel/site/custom.css") == 404  # site/ serves pictures
+        paths.custom_css.write_text("h1{color:blue}")
+        assert (await client.get("/_pdftunnel/custom.css")).text == "h1{color:blue}"
+        paths.custom_css.unlink()
+        paths.site_custom_css.unlink()
+        assert await status_of("/_pdftunnel/custom.css") == 404
+
         # A document added, changed, broken, repaired and removed while running
         folder = write_document(
             paths, "new-n3w1", {"host": HOST, "path": "/new", "file": "a.pdf"}, {"a.pdf": PDF}

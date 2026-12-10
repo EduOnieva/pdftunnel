@@ -22,6 +22,20 @@ class ConfigPaths:
         return self.config_dir / "custom.css"
 
     @property
+    def site_custom_css(self) -> Path:
+        """The same stylesheet inside `site/`: a folder mount shows a replaced file at once,
+        a file mounted alone only after a restart."""
+        return self.site_dir / "custom.css"
+
+    def stylesheet(self) -> Path | None:
+        """The owner's stylesheet in use: `custom.css`, as in 2.0, or else the one in `site/`.
+        Looked at whenever it is asked, so a file that arrives is used at the next request."""
+        for candidate in (self.custom_css, self.site_custom_css):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    @property
     def routes_dir(self) -> Path:
         """One folder per document. Folders whose name starts with a dot are never documents."""
         return self.config_dir / "routes"

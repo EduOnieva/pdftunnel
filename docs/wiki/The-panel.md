@@ -158,7 +158,8 @@ Both containers run as the same user. The panel sets the modes of what it writes
 
 | Folder | `pdftunnel` (public) | `pdftunnel-panel` | Mount in the public / the panel |
 |---|---|---|---|
-| `config.yaml`, `custom.css` | reads | reads | read-only / read-only |
+| `config.yaml` | reads | reads | read-only / read-only |
+| `custom.css` | reads | does not touch | read-only / none |
 | `site/` | reads | reads `pages.yaml` only | read-only / read-only |
 | `routes/`, with `.incoming/` and `.trash/` | reads, never serves the two dot folders | reads and writes | read-only / read-write |
 | `state/` | reads and writes | reads (to show the opens) | read-write / read-only |

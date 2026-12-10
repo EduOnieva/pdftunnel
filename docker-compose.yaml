@@ -44,7 +44,10 @@ services:
       - ./config/site:/config/site:ro
       - ./config/routes:/config/routes:ro
       - ./config/state:/config/state
-      # - ./config/custom.css:/config/custom.css:ro   # your own stylesheet for the pages
+      # Your own stylesheet for the pages: put it into ./config/site/ as custom.css, and a
+      # changed file is in use at once. The 2.0 place still works, with the restart that a
+      # single file needs:
+      # - ./config/custom.css:/config/custom.css:ro
     environment:
       - TUNNEL_TOKEN=${TUNNEL_TOKEN}
       - TZ=Etc/UTC

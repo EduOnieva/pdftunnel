@@ -206,3 +206,14 @@ This file never stops the documents.
 (`/_pdftunnel/page.css`) and after the colours of `pages.yaml`. The same file is also loaded
 on the folder listings, which have different markup. A `custom.css` written for the 1.x pages
 has rules for `main` and `h1` that now hit a list page as well: check it before you keep it.
+
+Since 2.1 the file may live in `config/site/custom.css` instead, next to `pages.yaml`.
+
+- `config/custom.css` comes first. The one in `site/` is used when that one is not there;
+  with both, `check-config` says that the one in `site/` is not used.
+- Either way it is served at `/_pdftunnel/custom.css`, and read for every request: a changed
+  file is in use at the next visit, with no restart.
+- **Why `site/`:** Docker shows a file that is mounted alone with its old content after an
+  editor or a deploy replaces it, until the container restarts. `site/` is mounted as a
+  folder, so a replaced file is seen at once.
+- `site/` still serves nothing but pictures: `/_pdftunnel/site/custom.css` is "not found".

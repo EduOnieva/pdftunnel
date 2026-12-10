@@ -171,7 +171,8 @@ Notes:
 ## The pages' looks
 
 Folder listings load `/_pdftunnel/app.css`, list pages `/_pdftunnel/page.css`. If
-`config/custom.css` exists, it is loaded after either. The two kinds of pages have different
+`config/custom.css` exists, or else `config/site/custom.css` (since 2.1), it is loaded after
+either. The two kinds of pages have different
 markup and different variable names: listings use `--bg`, `--fg`, `--muted`, `--card`,
 `--line`, `--accent`; list pages get their colours from `pages.yaml`. A `custom.css` written
 for the 1.x pages has rules for `main` and `h1` that now also hit a list page: check it.

@@ -321,6 +321,19 @@ def test_check_config_names_a_missing_picture_of_the_dark_look(monkeypatch, path
     assert "logo: logo.png is not" not in out
 
 
+def test_check_config_says_which_stylesheet_is_not_used(monkeypatch, paths, capsys):
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    paths.config_file.write_text(CONFIG)
+    paths.site_dir.mkdir()
+    paths.site_custom_css.write_text("h1{}")
+    assert main(["check-config"]) == 0
+    assert "custom.css" not in capsys.readouterr().out  # one stylesheet: nothing to say
+    paths.custom_css.write_text("h1{}")
+    assert main(["check-config"]) == 0
+    out = capsys.readouterr().out
+    assert "custom.css is in use; site/custom.css is there too and is not used\n" in out
+
+
 def test_check_config_with_a_broken_pages_file(monkeypatch, paths, capsys):
     monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
     paths.config_file.write_text(CONFIG)

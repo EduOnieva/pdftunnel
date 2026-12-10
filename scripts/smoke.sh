@@ -142,6 +142,13 @@ status="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $BARE" "$BASE/")"
 [ "$status" = 404 ] || fail "a host name without a block answered / with $status"
 [ "$(code /_pdftunnel/site/logo.png)" = 200 ] || fail "a picture of site/ is not served"
 [ "$(code /_pdftunnel/site/pages.yaml)" = 404 ] || fail "pages.yaml is served"
+# The stylesheet in site/, the folder mount: it arrives while running, with no restart
+[ "$(code /_pdftunnel/custom.css)" = 404 ] || fail "a stylesheet that is not there is served"
+printf 'h1{color:#C2185B}\n' > "$CONFIG/site/custom.css"
+[ "$(get "$BASE/_pdftunnel/custom.css")" = 'h1{color:#C2185B}' ] || fail "site/custom.css is not served"
+curl -s -H "Host: $LIST" "$BASE/" | grep -q 'href="/_pdftunnel/custom.css"' \
+  || fail "the page does not name the stylesheet"
+[ "$(code /_pdftunnel/site/custom.css)" = 404 ] || fail "site/ serves something that is no picture"
 logged 'List pages: 1 working, 0 broken' || fail "no List pages line"
 
 echo "== listing, health, status"

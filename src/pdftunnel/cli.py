@@ -252,6 +252,8 @@ def check_config(env: EnvSettings, paths: ConfigPaths, config: Config) -> int:
         flags = _flags(entry, table)
         print(line + (f"  [{', '.join(flags)}]" if flags else ""))
     _check_pages(paths, config, documents, table)
+    if paths.custom_css.is_file() and paths.site_custom_css.is_file():
+        print("custom.css is in use; site/custom.css is there too and is not used")
     if env.tunnel_mode is TunnelMode.BUILTIN and env.tunnel_token is None:
         print("run would refuse to start: TUNNEL_TOKEN is not set")
     for problem in admin_refusals(env, paths, config):

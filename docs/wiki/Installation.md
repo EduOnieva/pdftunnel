@@ -48,7 +48,8 @@ The image runs as uid 1000, gid 1000. Who needs what:
 
 | Folder | `pdftunnel` (public) | `pdftunnel-panel` |
 |---|---|---|
-| `config.yaml`, `custom.css` | reads | reads |
+| `config.yaml` | reads | reads |
+| `custom.css` | reads | does not touch |
 | `site/` | reads | reads `pages.yaml` only |
 | `routes/`, with `.incoming/` and `.trash/` inside | reads, and never serves the two dot folders | reads and writes |
 | `state/` | reads and writes | reads (to show the opens) |

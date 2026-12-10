@@ -10,6 +10,15 @@
   only `logo` and `icon`; `dark` shows the dark ones. `logo` and `icon` are the fallback: a dark
   picture that is not in `site/` is reported and the other one is shown, and a dark key without
   its light one is a problem of the block. The tab's icon stays `logo`.
+- Your own stylesheet may live in `site/custom.css`. `site/` is mounted as a folder, so a file
+  that an editor or a deploy replaces is in use at once; `custom.css` in its 2.0 place is a
+  file mounted alone, which Docker shows with its old content until a restart. The 2.0 place
+  still works and comes first; with both files, `check-config` says that the one in `site/` is
+  not used. `site/` still serves only pictures.
+
+### Fixed
+- The wiki's tables of folders said that the panel reads `custom.css`. It never did: only the
+  public container reads it.
 
 ### Changed
 - The weekly rebuild of the release tags runs on Tuesdays at 04:23 UTC; it was on Mondays.

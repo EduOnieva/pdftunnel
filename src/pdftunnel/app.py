@@ -147,7 +147,8 @@ class Deps:
 
     @property
     def custom_css(self) -> str | None:
-        return str(self.paths.custom_css) if self.paths.custom_css.is_file() else None
+        stylesheet = self.paths.stylesheet()
+        return str(stylesheet) if stylesheet is not None else None
 
 
 class Application:
