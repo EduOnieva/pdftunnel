@@ -16,13 +16,13 @@ classifiers = [
     "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
 ]
 dependencies = [
-    "fastapi==0.163.1",
+    "fastapi==0.165.0",
     "jinja2==3.1.6",
-    "pydantic==2.14.3",
+    "pydantic==2.14.4",
     "pydantic-settings==2.16.3",
     "pyjwt[crypto]==2.15.1",
     "python-multipart==0.0.34",
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
     "uvicorn==0.54.0",
 ]
 
@@ -39,8 +39,8 @@ dev = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
-    "ruff==0.17.5",
-    "types-pyyaml==6.0.12.20261113",
+    "ruff==0.17.6",
+    "types-pyyaml==6.0.12.20261122",
 ]
 
 [build-system]
