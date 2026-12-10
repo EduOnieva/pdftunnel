@@ -91,6 +91,7 @@ Release workflow publishes images on pushes to `main` and `develop` and on tags:
 | push to `main` | `latest` |
 | tag `vX.Y` | `X.Y` and `X` |
 | every Tuesday at 04:23 UTC, and on demand | `latest`, `X.Y` and `X` rebuilt from `main` |
+| a patch security update merged by itself (below) | `latest`, `X.Y` and `X` rebuilt from `main` |
 
 Every published image is built without the layer cache, so it has the Alpine packages of
 that day. Images go to Docker Hub and GHCR for amd64 and arm64, with provenance and an SBOM. The
@@ -120,6 +121,31 @@ Release workflow rewrites its product list with the tags and digest just pushed 
 it as an attestation, which is where Docker Scout looks once an image carries SBOM and
 provenance attestations. A new finding of the same kind gets a new statement in that file,
 with its justification written out.
+
+## Updates of what pdftunnel depends on
+
+Three things keep the published images current, each in its own way:
+
+| What | How it arrives |
+|---|---|
+| The Alpine packages and cloudflared | By themselves, at every build: so every Tuesday at the latest |
+| A newer version of a Python package, an Action or a base image | Dependabot opens a pull request against `develop`, weekly, 14 days after the version came out. Minor and patch updates come together, a major one by itself. A person merges it; it is in `latest` at the next release |
+| A **security fix** for a Python package | Dependabot opens a pull request against `main` at once, without the 14 days. A **patch** update (1.2.3 to 1.2.4) merges by itself when CI is green; anything bigger waits for a person |
+
+The third row is the workflow *Security updates*. It merges a pull request only when CI
+succeeded on it, Dependabot opened it against `main`, it has one commit of Dependabot's that
+changes nothing but `pyproject.toml` and `uv.lock`, and every update in it is a patch
+(`scripts/only-patch-updates.sh` reads that from the commit message, and says no to whatever
+is unclear). Then it starts the Release workflow on `main`, which publishes `latest`, `X.Y` and
+`X`, and merges `main` into `develop`. When that last merge does not go through by itself, the
+run says so, and it is done by hand.
+
+- It needs two settings of the repository: *Dependabot alerts* and *Dependabot security
+  updates*. Without them no such pull request is ever opened, and the workflow does nothing.
+- A fix that comes as a minor or a major update is not merged: its pull request stays open,
+  with CI's result on it. Packages numbered `0.x` release their fixes that way.
+- After such a merge `main` has a commit that no release names. The image still says the
+  version of the last release, as it does after a Tuesday rebuild.
 
 ## Branches and releases
 

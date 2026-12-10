@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- A security fix for a Python package that is a patch update (1.2.3 to 1.2.4) reaches the
+  published images by itself: the workflow *Security updates* merges Dependabot's pull request
+  against `main` once CI is green, publishes `latest`, `X.Y` and `X`, and merges `main` into
+  `develop`. A minor or a major update waits for a person.
+
+### Changed
+- Dependabot's weekly pull requests hold the minor and patch updates of one kind; a major
+  update comes in a pull request of its own.
+
 ## 2.1 - 2026-12-10
 
 A small release, from a week of running 2.0. Nothing breaks: a 2.0 `/config` folder works

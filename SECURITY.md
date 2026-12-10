@@ -26,4 +26,6 @@ Please do not describe it in a public pull request. Expect an answer within a we
 The newest release only: `latest`, which is also the newest `X.Y` tag. A fix ships as a new
 release. The weekly rebuild of the release tags picks up fixes in the base image and the
 Alpine packages on its own, and the newest cloudflared: every build takes it from Cloudflare's
-own image. Older releases are not rebuilt: the tag `1.1` stays as its last build.
+own image. A security fix for a Python package that is a patch update is merged and published
+by a workflow once the tests pass; a bigger one waits for the maintainer. Older releases are
+not rebuilt: the tag `1.1` stays as its last build.

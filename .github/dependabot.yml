@@ -1,5 +1,9 @@
 # Version updates wait 14 days after a release (a hijacked release is usually pulled within
 # days); security updates are not subject to the cooldown. Work lands on develop, so do these.
+# A security update goes against main instead, whatever target-branch says: the workflow
+# "Security updates" says what happens to it.
+# Minor and patch updates of one kind come as one pull request; a major one comes by itself,
+# so that a breaking update is never one line among five.
 version: 2
 updates:
   - package-ecosystem: uv
@@ -12,6 +16,7 @@ updates:
     groups:
       python:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: github-actions
     directory: /
     target-branch: develop
@@ -22,6 +27,7 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: docker
     directory: /
     target-branch: develop
@@ -32,6 +38,7 @@ updates:
     groups:
       images:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
       # The image ships Python 3.13; a new minor or major is a decision, not an update
       - dependency-name: python
