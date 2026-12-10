@@ -136,6 +136,34 @@ be there, and it must belong to that host name. A folder document also needs `li
 The file is not in `config/site/`, or its name is not a plain name with a picture's ending.
 The log and `check-config` name it.
 
+**The logo or an icon cannot be seen in the dark look (or in the light one)**
+A picture is shown exactly as the file is, so a dark logo vanishes on a dark background and a
+white icon on a light button. Give it a second file with `logo_dark` or `icon_dark`
+([[The list page]]), or set `theme: light` or `theme: dark`.
+
+**`logo_dark: needs logo as well`, or the page broke after `logo_dark` was added**
+A dark picture needs its light one in the same block: `logo` for `logo_dark`, `icon` for
+`icon_dark`. An image older than 2.1 does not know these two keys and reports the block as
+broken: pull first, then add them.
+
+**My own font does not show**
+In this order: the image is 2.1 or newer (`pdftunnel --version`); the file is in
+`config/site/` under a plain name ending in `.woff2`, and `/_pdftunnel/site/<name>` answers
+200; `custom.css` names it as `url("site/<name>")`; and the font is not loaded from another
+site, which every browser refuses here. The browser's console names what it refused.
+
+**A change in `custom.css` does not arrive**
+pdftunnel reads the file at every request, so the cause is outside it. A file mounted alone
+(`./config/custom.css:/config/custom.css`) keeps its old content after an editor or a deploy
+replaces it, until the container restarts: restart, or keep the stylesheet in
+`config/site/custom.css`, which is in a folder mount. With both files there, the one in
+`site/` is not used, and `check-config` says so. A browser may also still hold a picture or a
+font for `cache.max_age` seconds.
+
+**I want to see a page before its host name is public**
+`docker exec pdftunnel pdftunnel print-page --host <name> > page.html`, then open the file
+([[The list page]]).
+
 ## The panel
 
 **The right password leads back to the sign-in page**

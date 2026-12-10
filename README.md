@@ -230,7 +230,7 @@ Home Assistant.
   `site/`, `state/counters.json` and `panel/`. Back that folder up and the containers are
   disposable. A backup can leave out `routes/.incoming/` and `panel/secret.key`.
 - **Updating.** `docker compose pull && docker compose up -d`. Image tags follow the
-  branches: `latest` is `main`, which moves at releases; `2.1` pins a release and `2` its
+  branches: `latest` is `main`, which moves at releases; `2.2` pins a release and `2` its
   newest; `develop` is the `develop` branch. On Docker Hub (`eduonieva/pdftunnel`) and GHCR
   (`ghcr.io/eduonieva/pdftunnel`), for amd64 and arm64. The release tags are rebuilt every
   Tuesday from the same code, so fixes in the base image arrive with a `pull`, and so does
@@ -246,7 +246,7 @@ Home Assistant.
 
 ## Upgrading from 1.x
 
-From 2.0 to 2.1 there is nothing to do: a 2.0 `config/` folder works unchanged.
+From 2.0 to a later 2.x there is nothing to do: a 2.0 `config/` folder works unchanged.
 
 2.0 is a breaking release: a 1.x `config/` folder does not start under it. First pin the
 running container to `eduonieva/pdftunnel:1.1`, because `latest` now means 2.0. Then

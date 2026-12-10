@@ -1,6 +1,6 @@
 [project]
 name = "pdftunnel"
-version = "2.1"
+version = "2.2"
 description = "Publish PDFs and other files from a folder through a Cloudflare Tunnel"
 readme = "README.md"
 license = "MIT"

@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.2 - 2026-12-10
+
+Nothing changes in what pdftunnel does or in how it is set up: a 2.1 `/config` folder works
+unchanged, and there is nothing to do but pull. This release is about how fixes reach the
+published images. From now on the tag `2.1` is no longer rebuilt; `2.2`, `2` and `latest` are.
 
 ### Added
 - A security fix for a Python package that is a patch update (1.2.3 to 1.2.4) reaches the
@@ -11,6 +15,8 @@
 ### Changed
 - Dependabot's weekly pull requests hold the minor and patch updates of one kind; a major
   update comes in a pull request of its own.
+- The image carries newer Python packages: `fastapi` 0.165.0, `pydantic` 2.14.4 and `pyyaml`
+  6.0.4.
 
 ## 2.1 - 2026-12-10
 

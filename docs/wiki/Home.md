@@ -16,7 +16,7 @@ the quick start, the tables of settings. This wiki holds the longer guides.
 - [[The list page]]: `pages.yaml` with every key, the pictures, search engines, your own
   stylesheet and fonts.
 - [[Behind a reverse proxy]]: without the built-in connector, and the visitor's address.
-- [[Upgrading]]: from 2.0, nothing to do; from 1.x, `pdftunnel migrate` and the way back.
+- [[Upgrading]]: within 2.x, nothing to do; from 1.x, `pdftunnel migrate` and the way back.
 
 ## Running it
 

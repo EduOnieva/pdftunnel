@@ -1,7 +1,7 @@
 # Upgrading
 
-**From 2.0 to 2.1 there is nothing to do.** A 2.0 `config/` folder works unchanged: pull the
-image and start it. Everything new is optional (the
+**From 2.0 to a later 2.x there is nothing to do.** A 2.0 `config/` folder works unchanged:
+pull the image and start it. Everything new is optional (the
 [changelog](https://github.com/EduOnieva/pdftunnel/blob/main/CHANGELOG.md) has the list). One
 thing the other way round: a `pages.yaml` that uses a key of 2.1 (`logo_dark`, `icon_dark`)
 breaks that host name's page under a 2.0 image, so pull first, then add the keys.

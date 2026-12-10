@@ -41,13 +41,15 @@ tests/
   web/            every public endpoint through httpx against the ASGI app
   panel/          every page and form of the panel, the same way
 scripts/smoke.sh  the built image, as the compose file runs it, with a bogus token
+scripts/only-patch-updates.sh  reads a Dependabot commit for the workflow "Security updates"
 docs/wiki/        these pages; pushed to the GitHub wiki
 ```
 
 A few rules shape it.
 
-- **One place turns a URL into a path on disk:** `RouteTable.match`, with one sibling in the
-  same module for the pictures of a list page. The safety rules (inside the document's own
+- **One place turns a URL into a path on disk:** `RouteTable.match`, with two siblings in
+  the same module for what `site/` serves: the pictures of a list page, and the fonts of the
+  owner's stylesheet. The safety rules (inside the document's own
   folder, no dotfiles, regular files only, links resolved and checked again) live there with
   their own tests. The panel has one such place of its own for the ids in its addresses.
 - **Anything with a side effect takes its dependency as a parameter** (the child process, the
@@ -107,7 +109,8 @@ docker run --rm -v /tmp:/scan:ro aquasec/trivy image --input /scan/pdftunnel.tar
 ```
 
 Actions are pinned to commit SHAs; Dependabot keeps them, the Python lock file and the base
-images current, grouped, with a 14-day cooldown after a release.
+images current, grouped, with a 14-day cooldown after a release; a major update comes by
+itself, and a security fix follows its own path (below).
 
 ### Scanner findings in cloudflared
 
@@ -151,7 +154,7 @@ run says so, and it is done by hand.
 
 Work happens on `develop`. `wip` is the scratch branch for trying things out. A release:
 
-1. Set `version` in `pyproject.toml` (two parts: after 2.1 comes 2.2) and turn the
+1. Set `version` in `pyproject.toml` (two parts: after 2.2 comes 2.3) and turn the
    changelog's *Unreleased* section into the version with the date.
 2. Commit on `develop`, merge `develop` into `main`, tag `vX.Y`, push both branches and the
    tag. The Release workflow refuses a tag that does not match the package version.
