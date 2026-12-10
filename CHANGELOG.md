@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.1 - 2026-12-10
+
+A small release, from a week of running 2.0. Nothing breaks: a 2.0 `/config` folder works
+unchanged, and every new key is optional. A `pages.yaml` that uses a new key breaks that host
+name's page under a 2.0 image, so pull first, then add the keys.
 
 ### Added
 - On the list page, a second picture for the dark look: `logo_dark` and a link's `icon_dark` in
