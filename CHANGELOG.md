@@ -14,11 +14,19 @@
   with its stylesheets and the pictures of `site/` inside it, to look at a page before its host
   name is public: `docker exec pdftunnel pdftunnel print-page --host docs.example.com >
   page.html`. It only reads, starts nothing and opens no port.
+- Your own lettering on the pages: `site/` also serves `.woff2` font files, at
+  `/_pdftunnel/site/<name>`, for an `@font-face` rule in `custom.css`. The pages'
+  `Content-Security-Policy` gains `font-src 'self'`; until now it refused every font. Still
+  nothing from another site, and pdftunnel ships no font. A font's name follows the rules of a
+  picture's, and neither kind ever leads to the other. No key of `pages.yaml` takes a font.
+- The wiki's list page says what a `custom.css` can load (a picture of `site/` behind the page
+  already worked in 2.0) and which class names and variables of the list page stay through
+  every 2.x version.
 - Your own stylesheet may live in `site/custom.css`. `site/` is mounted as a folder, so a file
   that an editor or a deploy replaces is in use at once; `custom.css` in its 2.0 place is a
   file mounted alone, which Docker shows with its old content until a restart. The 2.0 place
   still works and comes first; with both files, `check-config` says that the one in `site/` is
-  not used. `site/` still serves only pictures.
+  not used. `site/` never serves a stylesheet.
 
 ### Changed
 - `check-config` says everything about a list page that is broken: next to the mistake, the

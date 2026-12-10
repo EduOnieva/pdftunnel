@@ -14,6 +14,7 @@ from pdftunnel.config.pages import (
     SitePages,
     Theme,
     check_blocks,
+    is_font_name,
     is_picture_name,
     parts_of,
     read_pages_file,
@@ -27,6 +28,38 @@ from tests.conftest import replace_keeping_time_and_size, touch_change_time
 HOST = "docs.example.com"
 OTHER = "other.example.org"
 CONFIG = Config(hosts=[HOST, OTHER])
+
+
+@pytest.mark.parametrize(
+    ("name", "good"),
+    [
+        ("round.woff2", True),
+        ("Round-Bold.WOFF2", True),
+        ("round.woff", False),
+        ("round.ttf", False),
+        ("round.otf", False),
+        ("logo.png", False),
+        (".round.woff2", False),
+        ("a/round.woff2", False),
+        ("../round.woff2", False),
+        ("round.woff2\x00", False),
+        ("woff2", False),
+        ("", False),
+    ],
+)
+def test_font_names(name, good):
+    assert is_font_name(name) is good
+
+
+def test_no_key_of_a_page_takes_a_font():
+    link = {"name": "N", "url": "https://s.example", "icon": "round.woff2"}
+    for block in (
+        {"title": "T", "logo": "round.woff2"},
+        {"title": "T", "image": "round.woff2"},
+        {"title": "T", "logo": "logo.png", "logo_dark": "round.woff2"},
+        {"title": "T", "links": [link]},
+    ):
+        assert any("must be a picture in site/" in line for line in problems_of(block)), block
 
 
 class TestWhatIsReadOfABrokenBlock:

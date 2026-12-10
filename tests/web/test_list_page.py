@@ -73,7 +73,11 @@ async def test_the_page(client, site):
     headers = response.headers
     assert headers["content-type"].startswith("text/html")
     assert headers["cache-control"] == "no-cache"
-    assert headers["content-security-policy"].startswith("default-src 'none'")
+    # Styles, pictures and fonts from this host name; nothing else, and nothing from elsewhere
+    assert headers["content-security-policy"] == (
+        "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "font-src 'self'"
+    )
     assert headers["x-frame-options"] == "DENY"
     assert "x-robots-tag" not in headers and 'name="robots"' not in html
     assert (await client.head("/")).status_code == 200
@@ -536,6 +540,61 @@ async def test_no_script_and_no_other_origin(client, site, paths, deps, tmp_path
                 continue
             assert value.startswith(("/", f"https://{HOST}/")), (tag, name, value)
     assert "/_pdftunnel/custom.css" in str(page.found)
+
+
+class TestFonts:
+    """A font of `site/`, for the owner's stylesheet."""
+
+    async def test_served_with_its_headers(self, client, site, paths):
+        paths.site_dir.joinpath("round.woff2").write_bytes(b"wOF2 font")
+        response = await client.get("/_pdftunnel/site/round.woff2")
+        assert response.status_code == 200 and response.content == b"wOF2 font"
+        headers = response.headers
+        assert headers["content-type"] == "font/woff2"
+        assert headers["cache-control"] == "public, max-age=300"
+        assert headers["x-content-type-options"] == "nosniff"
+        assert "sandbox" in headers["content-security-policy"]
+        again = await client.get(
+            "/_pdftunnel/site/round.woff2", headers={"If-None-Match": headers["etag"]}
+        )
+        assert again.status_code == 304
+        assert (await client.head("/_pdftunnel/site/round.woff2")).content == b""
+        other = await client.get(
+            "/_pdftunnel/site/round.woff2", headers={"Host": "nope.example.net"}
+        )
+        assert other.status_code == 200  # as a picture: under any host name
+
+    async def test_only_woff2(self, client, site, paths):
+        for name in ("old.woff", "old.ttf", "old.otf", "font.css", "custom.css"):
+            paths.site_dir.joinpath(name).write_bytes(b"x")
+            assert (await client.get(f"/_pdftunnel/site/{name}")).status_code == 404, name
+
+    async def test_hostile_names(self, client, site, paths, tmp_path):
+        paths.site_dir.joinpath("round.woff2").write_bytes(b"wOF2")
+        paths.site_dir.joinpath("logo.png").write_bytes(PNG)
+        (tmp_path / "outside.woff2").write_bytes(b"wOF2")
+        paths.site_dir.joinpath("escape.woff2").symlink_to(tmp_path / "outside.woff2")
+        paths.site_dir.joinpath("to-pages.woff2").symlink_to(paths.pages_file)
+        paths.site_dir.joinpath("to-picture.woff2").symlink_to(paths.site_dir / "logo.png")
+        paths.site_dir.joinpath("to-font.png").symlink_to(paths.site_dir / "round.woff2")
+        for address in (
+            "/_pdftunnel/site/escape.woff2",
+            "/_pdftunnel/site/to-pages.woff2",
+            "/_pdftunnel/site/to-picture.woff2",
+            "/_pdftunnel/site/to-font.png",
+            "/_pdftunnel/site/round.woff2%00",
+            "/_pdftunnel/site/..%2Fround.woff2",
+            "/_pdftunnel/site/.round.woff2",
+            "/_pdftunnel/site/sub/round.woff2",
+        ):
+            response = await client.get(address)
+            assert response.status_code == 404, address
+            assert b"wOF2" not in response.content and b"title" not in response.content
+
+    async def test_the_listings_allow_it_too(self, client):
+        """The owner's stylesheet lands on the folder listings as well."""
+        headers = (await client.get("/docs/")).headers
+        assert headers["content-security-policy"].endswith("font-src 'self'")
 
 
 class TestPictures:

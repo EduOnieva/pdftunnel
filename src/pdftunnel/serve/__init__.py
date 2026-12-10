@@ -20,6 +20,8 @@ from pdftunnel.serve.routes import (
     Match,
     RouteTable,
     request_host,
+    site_file,
+    site_font,
     site_picture,
 )
 
@@ -40,6 +42,8 @@ __all__ = [
     "page_cache_control",
     "picture_response",
     "request_host",
+    "site_file",
+    "site_font",
     "site_picture",
     "stylesheet_response",
 ]

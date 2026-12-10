@@ -1,5 +1,5 @@
-"""The HTML pages: the list page of a host name, folder listings, the stylesheets and the
-pictures of `site/`."""
+"""The HTML pages: the list page of a host name, folder listings, the stylesheets, and the
+pictures and fonts of `site/`."""
 
 import base64
 import re
@@ -23,6 +23,7 @@ from pdftunnel.serve import (
     media_type_for,
     page_cache_control,
     picture_response,
+    site_file,
     site_picture,
     stylesheet_response,
 )
@@ -204,7 +205,7 @@ def _standalone_css(text: str, site_dir: Path) -> str:
     `site/` it names are carried inside it, and nothing in it ends the block."""
 
     def carried(found: re.Match[str]) -> str:
-        path = site_picture(site_dir, found["name"])
+        path = site_file(site_dir, found["name"])
         address = _data_address(path) if path is not None else ""
         return f'url("{address}")' if address else found[0]
 
@@ -335,8 +336,8 @@ def router(deps: WebDeps) -> APIRouter:
     @api.api_route(
         f"{ASSET_PREFIX}/site/{{name}}", methods=["GET", "HEAD"], include_in_schema=False
     )
-    async def site_file(request: Request, name: str) -> Response:
-        path = site_picture(deps.site_dir, name)
+    async def file_of_site(request: Request, name: str) -> Response:
+        path = site_file(deps.site_dir, name)
         if path is None:
             return not_found()
         try:

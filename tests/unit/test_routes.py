@@ -4,7 +4,15 @@ import shutil
 import pytest
 
 from pdftunnel.config.schema import AccessConfig, Config
-from pdftunnel.serve.routes import FileMatch, ListingMatch, RouteTable, request_host, site_picture
+from pdftunnel.serve.routes import (
+    FileMatch,
+    ListingMatch,
+    RouteTable,
+    request_host,
+    site_file,
+    site_font,
+    site_picture,
+)
 from pdftunnel.store import DocumentStore
 from tests.conftest import HOST, OTHER, PDF, get_entry, write_document
 
@@ -658,3 +666,88 @@ class TestSitePicture:
 
     def test_no_site_folder(self, tmp_path):
         assert site_picture(tmp_path / "none", "logo.png") is None
+
+
+class TestSiteFont:
+    """The fonts of the owner's stylesheet: the rules of a picture, kind by kind."""
+
+    @pytest.fixture
+    def site(self, paths, tmp_path):
+        site = paths.site_dir
+        site.mkdir()
+        (site / "round.woff2").write_bytes(b"wOF2")
+        (site / "UPPER.WOFF2").write_bytes(b"wOF2")
+        (site / "logo.png").write_bytes(b"png")
+        (site / "pages.yaml").write_text("x: {}")
+        (site / "custom.css").write_text("h1{}")
+        (site / ".hidden.woff2").write_bytes(b"wOF2")
+        (site / "folder.woff2").mkdir()
+        (tmp_path / "outside.woff2").write_bytes(b"wOF2")
+        (site / "escape.woff2").symlink_to(tmp_path / "outside.woff2")
+        (site / "alias.woff2").symlink_to(site / "round.woff2")
+        (site / "to-route.woff2").symlink_to(paths.routes_dir / "catalogue-k3f9" / "catalogue.pdf")
+        (site / "to-pages.woff2").symlink_to(site / "pages.yaml")
+        (site / "to-css.woff2").symlink_to(site / "custom.css")
+        (site / "to-hidden.woff2").symlink_to(site / ".hidden.woff2")
+        (site / ".cache").mkdir()
+        (site / ".cache" / "c.woff2").write_bytes(b"wOF2")
+        (site / "to-dot-folder.woff2").symlink_to(site / ".cache" / "c.woff2")
+        (site / "sub").mkdir()
+        (site / "sub" / "deep.woff2").write_bytes(b"wOF2")
+        (site / "to-deep.woff2").symlink_to(site / "sub" / "deep.woff2")
+        # One kind never leads to the other: the type sent is the type that was asked
+        (site / "to-picture.woff2").symlink_to(site / "logo.png")
+        (site / "to-font.png").symlink_to(site / "round.woff2")
+        (site / "old.woff").write_bytes(b"wOFF")
+        (site / "old.ttf").write_bytes(b"ttf")
+        return site
+
+    def test_a_font(self, site):
+        assert site_font(site, "round.woff2") == (site / "round.woff2").resolve()
+        assert site_font(site, "UPPER.WOFF2") == (site / "UPPER.WOFF2").resolve()
+        assert site_font(site, "alias.woff2") == (site / "round.woff2").resolve()
+        assert site_font(site, "to-deep.woff2") == (site / "sub" / "deep.woff2").resolve()
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "pages.yaml",
+            "custom.css",
+            ".hidden.woff2",
+            "folder.woff2",
+            "escape.woff2",
+            "to-route.woff2",
+            "to-pages.woff2",
+            "to-css.woff2",
+            "to-hidden.woff2",
+            "to-dot-folder.woff2",
+            "to-picture.woff2",
+            "to-font.png",
+            "missing.woff2",
+            "../round.woff2",
+            "..",
+            "sub/deep.woff2",
+            "round.woff2\x00",
+            "round.woff2/",
+            "",
+            "old.woff",
+            "old.ttf",
+            "logo.png",  # a picture is no font
+            "a" * 101 + ".woff2",
+        ],
+    )
+    def test_refused(self, site, name):
+        assert site_font(site, name) is None
+
+    def test_a_picture_name_never_gets_a_font(self, site):
+        assert site_picture(site, "round.woff2") is None
+        assert site_picture(site, "to-font.png") is None
+
+    def test_what_site_serves_is_a_picture_or_a_font(self, site):
+        assert site_file(site, "logo.png") == (site / "logo.png").resolve()
+        assert site_file(site, "round.woff2") == (site / "round.woff2").resolve()
+        for name in ("pages.yaml", "custom.css", "to-picture.woff2", "to-font.png", "old.ttf"):
+            assert site_file(site, name) is None
+
+    def test_no_site_folder(self, tmp_path):
+        assert site_font(tmp_path / "none", "round.woff2") is None

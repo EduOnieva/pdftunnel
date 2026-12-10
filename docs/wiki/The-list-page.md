@@ -154,8 +154,8 @@ a lock.
   with a letter or a digit;
 - ending in `.svg`, `.png`, `.jpg`, `.jpeg` or `.webp`.
 
-They are served at `/_pdftunnel/site/<name>`. Nothing else in that folder is served, and
-`pages.yaml` itself never is. A picture that is named but is not there is left out (no logo,
+They are served at `/_pdftunnel/site/<name>`. The only other files served from that folder
+are fonts for your own stylesheet (below); `pages.yaml` itself never is. A picture that is named but is not there is left out (no logo,
 a button without its icon) and reported in the log and by `check-config`; the page still
 works. A picture that arrives later is on the page at the next visit.
 
@@ -244,4 +244,62 @@ Since 2.1 the file may live in `config/site/custom.css` instead, next to `pages.
 - **Why `site/`:** Docker shows a file that is mounted alone with its old content after an
   editor or a deploy replaces it, until the container restarts. `site/` is mounted as a
   folder, so a replaced file is seen at once.
-- `site/` still serves nothing but pictures: `/_pdftunnel/site/custom.css` is "not found".
+- `site/` serves pictures and fonts, and never a stylesheet: `/_pdftunnel/site/custom.css` is
+  "not found".
+
+### What a stylesheet can load
+
+Every page says, in its `Content-Security-Policy`, what a browser may load for it:
+
+```
+default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'
+```
+
+So a stylesheet can use pictures and fonts **from `site/`**, and nothing from another site: a
+font or a picture with an `https://` address of somebody else is refused by the browser.
+Addresses are written from where `custom.css` is served, so a file of `site/` is
+`url("site/<name>")`.
+
+**A picture behind the page** (this already worked in 2.0):
+
+```css
+body {
+  background-image: url("site/paws.svg");
+  background-size: 120px;
+}
+```
+
+**Your own lettering** (since 2.1): put the font into `site/` as a `.woff2` file, under a
+plain name like a picture's, and name it in `custom.css`:
+
+```css
+@font-face {
+  font-family: "Round";
+  src: url("site/round.woff2") format("woff2");
+}
+body { font-family: "Round", system-ui, sans-serif; }
+```
+
+- `.woff2` is the only ending for a font. Another format (`.ttf`, `.otf`, `.woff`) is
+  converted first; a browser too old for `.woff2` shows the next font of the list.
+- pdftunnel ships no font. A font has a licence, as a logo has rules: it is yours to follow.
+- A font can be large. One file with the letters you need keeps the page quick.
+- A rule inside `@media (prefers-color-scheme: dark)` follows the device, not `theme:`. With
+  `theme: light` or `dark`, write the rule without it.
+
+### What a stylesheet can rely on
+
+These names of the list page stay as they are through every 2.x version:
+
+| What | Name |
+|---|---|
+| The whole page | `.page` |
+| The top: logo, title, intro, links | `.head`, `.logo`, `h1`, `.intro`, `.links` |
+| A link's button; the large first one | `.button`, `.button.primary` |
+| The cards; one card; its title and the link over it | `.cards`, `.card`, `.card h2`, `.open` |
+| The marks "Pinned" and "login"; the video link | `.badge`, `.video` |
+| The text when there is no card; the footer | `.empty`, `.foot` |
+| The colours, as variables | `--bg`, `--card`, `--text`, `--muted`, `--border`, `--accent`, `--accent-text`, `--ink` |
+
+Anything else in the page's markup may change. The folder listings have their own, older
+markup ([[Configuration]]).

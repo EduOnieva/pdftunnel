@@ -208,7 +208,7 @@ including where your pictures go: pdftunnel ships no logos of social networks.
 | `GET /healthz` | 200 while the tunnel is connected (in `external` mode: while the server answers), 503 with the state otherwise. Docker's HEALTHCHECK |
 | `GET /api/status` | Version, tunnel state, the host names, and every document with its size, date and opens; needs `Authorization: Bearer <API_TOKEN>` or a Cloudflare Access login |
 | `GET /` | A host name's list page, when it has one and no document lives at `/` |
-| `GET /_pdftunnel/...` | The pages' stylesheets, your `custom.css`, and the pictures of `site/` |
+| `GET /_pdftunnel/...` | The pages' stylesheets, your `custom.css`, and the pictures and fonts of `site/` |
 
 Only `GET` and `HEAD` are answered. An **open** is a request for the whole file that reached
 pdftunnel. With Cloudflare's cache on, repeated views within `cache.max_age` are answered by

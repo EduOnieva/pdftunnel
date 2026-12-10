@@ -445,6 +445,7 @@ class TestPrintPage:
         paths.site_dir.mkdir()
         for name in ("logo.png", "logo-dark.png", "icon.png", "paws.png"):
             (paths.site_dir / name).write_bytes(self.PNG)
+        (paths.site_dir / "round.woff2").write_bytes(b"wOF2")
         paths.pages_file.write_text(
             f"{HOST}:\n  title: Free guides\n  logo: logo.png\n  logo_dark: logo-dark.png\n"
             "  image: preview.png\n  colors: {accent: '#123456'}\n"
@@ -460,6 +461,7 @@ class TestPrintPage:
             ".b { background: url('site/nope.png') }\n"
             ".c { background: url(site/pages.yaml) }\n"
             '.d::after { content: "</style><script>alert(1)</script>" }\n'
+            "@font-face { font-family: Mine; src: url('site/round.woff2') format('woff2') }\n"
         )
         assert main(["print-page", "--host", HOST]) == 0
         captured = capsys.readouterr()
@@ -475,6 +477,7 @@ class TestPrintPage:
         assert f'<link rel="icon" href="{self.PNG_ADDRESS}">' in html
         assert f'body {{ background-image: url("{self.PNG_ADDRESS}") }}' in html
         assert f'.a {{ background: url("{self.PNG_ADDRESS}") }}' in html
+        assert "src: url(\"data:font/woff2;base64,d09GMg==\") format('woff2')" in html
         # What is not a picture of site/ stays as it was written, and is never read
         assert ".b { background: url('site/nope.png') }" in html
         assert ".c { background: url(site/pages.yaml) }" in html

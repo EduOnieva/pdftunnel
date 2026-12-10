@@ -16,8 +16,8 @@ the changelog.
   per-document `max_age`. Both only have an effect once the Cache Rule of the wiki's
   Cloudflare page exists.
 - On the list page: cover pictures on the cards (uploaded, or made from the PDF's first
-  page); a search box or filters (they need JavaScript); an order set by hand; the
-  owner's own fonts; recoloured icons; more than one list page per host name.
+  page); a search box or filters (they need JavaScript); an order set by hand;
+  recoloured icons; more than one list page per host name.
 - A list of audiences for Cloudflare Access. `access.audience` holds one value, so every host
   name with `access: true` documents must be under the same Access application.
 - A time limit for a connection that is opened and never sends its request. The server

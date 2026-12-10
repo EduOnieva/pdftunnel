@@ -156,6 +156,14 @@ printf 'h1{color:#C2185B}\n' > "$CONFIG/site/custom.css"
 curl -s -H "Host: $LIST" "$BASE/" | grep -q 'href="/_pdftunnel/custom.css"' \
   || fail "the page does not name the stylesheet"
 [ "$(code /_pdftunnel/site/custom.css)" = 404 ] || fail "site/ serves something that is no picture"
+# A font for that stylesheet: served with its type, and the pages allow it
+printf 'wOF2' > "$CONFIG/site/round.woff2"
+FONT="$(get -D - -o /dev/null "$BASE/_pdftunnel/site/round.woff2")"
+grep -qi '^content-type: font/woff2' <<<"$FONT" || fail "a font of site/ is not served as one: $FONT"
+ln -s pages.yaml "$CONFIG/site/link.woff2"
+[ "$(code /_pdftunnel/site/link.woff2)" = 404 ] || fail "a font name that leads to pages.yaml is served"
+curl -s -D - -o /dev/null -H "Host: $LIST" "$BASE/" | grep -qi "^content-security-policy: .*font-src 'self'" \
+  || fail "the list page does not allow its own fonts"
 logged 'List pages: 1 working, 0 broken' || fail "no List pages line"
 
 echo "== listing, health, status"

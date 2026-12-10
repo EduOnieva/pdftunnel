@@ -21,7 +21,10 @@ SECURITY_HEADERS = {
     "x-content-type-options": "nosniff",
     "referrer-policy": "strict-origin-when-cross-origin",
 }
-PAGE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+# Fonts like pictures: from this host name only, for the owner's stylesheet
+PAGE_CSP = (
+    "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
+)
 PICTURE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 # Whatever has no Cache-Control of its own: "not found", 405, 416, an error. A shared cache
 # must not keep a "not found" for an address that gets a document a moment later
@@ -125,8 +128,8 @@ def file_response(match: FileMatch, request: Request, max_age: int) -> Response:
 
 
 def picture_response(path: Path, request: Request, max_age: int) -> Response:
-    """A picture of `site/`: cached like a document's file, and sandboxed, so an SVG opened on
-    its own cannot run a script."""
+    """A picture or a font of `site/`: cached like a document's file, and sandboxed, so an
+    SVG opened on its own cannot run a script."""
     response = FileResponse(path, stat_result=path.stat(), media_type=media_type_for(path))
     cache = "no-cache" if max_age == 0 else f"public, max-age={max_age}"
     answer = _conditional(response, request, cache)

@@ -38,6 +38,8 @@ log = logging.getLogger(__name__)
 SOURCE = "site/pages.yaml"
 PICTURE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 PICTURE_ENDINGS = (".svg", ".png", ".jpg", ".jpeg", ".webp")
+# For the owner's stylesheet only: no key of pages.yaml takes a font
+FONT_ENDINGS = (".woff2",)
 _COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 MAX_LINKS = 8
 
@@ -81,6 +83,11 @@ docs.example.com:
 def is_picture_name(name: str) -> bool:
     """One plain file name with a picture's ending: never a path, never a dotfile."""
     return bool(PICTURE_NAME.fullmatch(name)) and name.lower().endswith(PICTURE_ENDINGS)
+
+
+def is_font_name(name: str) -> bool:
+    """One plain file name with a font's ending, under the rule of a picture's name."""
+    return bool(PICTURE_NAME.fullmatch(name)) and name.lower().endswith(FONT_ENDINGS)
 
 
 def _picture(value: str) -> str:

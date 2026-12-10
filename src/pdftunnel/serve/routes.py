@@ -7,14 +7,14 @@ invisible, and only regular files are served. The rules about names hold for the
 as well, so a link made by hand never leads to a dotfile or to a document's `route.yaml`. The
 host name only chooses among documents; it never becomes part of a path. A folder inside a
 folder document is listed under the same rules and never sent. The pictures of a list page
-follow the same rules inside `site/`.
+follow the same rules inside `site/`, and so do the fonts of the owner's stylesheet.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from pdftunnel.config.pages import is_picture_name
+from pdftunnel.config.pages import is_font_name, is_picture_name
 from pdftunnel.config.schema import ROUTE_FILE, Document
 from pdftunnel.store import Entry
 
@@ -145,14 +145,30 @@ def site_picture(site_dir: Path, name: str) -> Path | None:
     """A picture of `site/` for a list page: one plain picture name, a regular file whose
     resolved path stays inside `site/`. So `pages.yaml` and dotfiles are never served, and a
     link is followed only to another picture: never to `pages.yaml`."""
-    if "\x00" in name or not is_picture_name(name):
+    return _site_file(site_dir, name, is_picture_name)
+
+
+def site_font(site_dir: Path, name: str) -> Path | None:
+    """A font of `site/` for the owner's stylesheet, under the rules of a picture. A link is
+    followed only to another font: the answer's type is always the one the name promised."""
+    return _site_file(site_dir, name, is_font_name)
+
+
+def site_file(site_dir: Path, name: str) -> Path | None:
+    """What `site/` serves under a name: a picture or a font, and nothing else."""
+    return site_picture(site_dir, name) or site_font(site_dir, name)
+
+
+def _site_file(site_dir: Path, name: str, of_its_kind: Callable[[str], bool]) -> Path | None:
+    """`name` in `site/`, when both the name and the file it leads to are of one kind."""
+    if "\x00" in name or not of_its_kind(name):
         return None
     try:
         root = site_dir.resolve(strict=True)
     except (OSError, RuntimeError):
         return None
     path = _resolve_inside(root, root / name)
-    if path is None or not is_picture_name(path.name):
+    if path is None or not of_its_kind(path.name):
         return None
     return path
 
