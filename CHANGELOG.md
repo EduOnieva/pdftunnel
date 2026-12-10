@@ -16,12 +16,17 @@
   still works and comes first; with both files, `check-config` says that the one in `site/` is
   not used. `site/` still serves only pictures.
 
+### Changed
+- `check-config` says everything about a list page that is broken: next to the mistake, the
+  named pictures that are missing and the colour pairs with low contrast, from what can still
+  be read of the block. In 2.0 those lines showed only after the repair, one run later.
+- The weekly rebuild of the release tags runs on Tuesdays at 04:23 UTC; it was on Mondays.
+
 ### Fixed
+- `check-config` warned about the colours of a look that the page never shows: the dark ones
+  with `theme: light`, the light ones with `theme: dark`.
 - The wiki's tables of folders said that the panel reads `custom.css`. It never did: only the
   public container reads it.
-
-### Changed
-- The weekly rebuild of the release tags runs on Tuesdays at 04:23 UTC; it was on Mondays.
 
 ## 2.0 - 2026-12-07
 

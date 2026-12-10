@@ -10,11 +10,14 @@ from pdftunnel.config.pages import (
     EXAMPLE_PAGES,
     Order,
     Page,
+    PageColors,
     SitePages,
     Theme,
     check_blocks,
     is_picture_name,
+    parts_of,
     read_pages_file,
+    readable_parts,
 )
 from pdftunnel.config.schema import Config, Language
 from pdftunnel.paths import ConfigPaths
@@ -24,6 +27,44 @@ from tests.conftest import replace_keeping_time_and_size, touch_change_time
 HOST = "docs.example.com"
 OTHER = "other.example.org"
 CONFIG = Config(hosts=[HOST, OTHER])
+
+
+class TestWhatIsReadOfABrokenBlock:
+    def test_each_part_on_its_own(self):
+        parts = readable_parts(
+            {
+                "title": "x" * 99,
+                "theme": "dark",
+                "logo": "logo.png",
+                "logo_dark": "nope.gif",
+                "image": "preview.png",
+                "colors": {"accent": "#c2185b"},
+                "colors_dark": {"accent": "red"},
+                "links": [
+                    {"name": "N", "icon": "n.svg", "icon_dark": "../d.svg"},
+                    "not a link",
+                    {"icon_dark": "d.svg"},
+                ],
+            }
+        )
+        assert parts.theme is Theme.DARK
+        assert parts.colors is not None and parts.colors.given() == {"accent": "#C2185B"}
+        assert parts.colors_dark is None  # the mistake itself: its own line says so
+        assert parts.pictures == [
+            ("logo", "logo.png"),
+            ("image", "preview.png"),
+            ("links[0].icon", "n.svg"),
+            ("links[2].icon_dark", "d.svg"),
+        ]
+
+    def test_nothing_given(self):
+        parts = readable_parts({})
+        assert parts.theme is Theme.AUTO and parts.pictures == []
+        assert parts.colors == PageColors() and parts.colors_dark == PageColors()
+
+    def test_a_working_page_gives_the_same_parts(self):
+        block = {"title": "T", "theme": "light", "logo": "logo.png", "colors": {"text": "#000000"}}
+        assert parts_of(Page.model_validate(block)) == readable_parts(block)
 
 
 def problems_of(block: Any, host: str = HOST, config: Config = CONFIG) -> list[str]:

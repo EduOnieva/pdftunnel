@@ -18,7 +18,7 @@ from pydantic import ValidationError
 
 from pdftunnel import __version__
 from pdftunnel.app import Application, WebStartError
-from pdftunnel.colors import MINIMUM_CONTRAST, looks
+from pdftunnel.colors import MINIMUM_CONTRAST, Look, looks
 from pdftunnel.config import (
     EXAMPLE_TEXT,
     Config,
@@ -30,7 +30,16 @@ from pdftunnel.config import (
     load_config,
 )
 from pdftunnel.config.env import TunnelMode
-from pdftunnel.config.pages import EXAMPLE_PAGES, check_blocks, missing_pictures, read_pages_file
+from pdftunnel.config.pages import (
+    EXAMPLE_PAGES,
+    PageParts,
+    Theme,
+    check_blocks,
+    missing_among,
+    parts_of,
+    read_pages_file,
+    readable_parts,
+)
 from pdftunnel.logging_setup import configure_logging
 from pdftunnel.migrate import HalfDoneError, MigrateError, carry_out, make_plan
 from pdftunnel.panel import admin_refusals, run_admin
@@ -264,7 +273,8 @@ def check_config(env: EnvSettings, paths: ConfigPaths, config: Config) -> int:
 def _check_pages(
     paths: ConfigPaths, config: Config, documents: Documents, table: RouteTable
 ) -> None:
-    """One line per list page, then its problems and warnings."""
+    """One line per list page, then the problems and the warnings. A block that is broken
+    gets its warnings too, from what can still be read of it: one run shows everything."""
     blocks, file_problem = read_pages_file(paths.pages_file)
     result = check_blocks(blocks or {}, config)
     broken = len(result.broken) + (1 if file_problem else 0)
@@ -275,15 +285,35 @@ def _check_pages(
     problems = [file_problem] if file_problem else []
     for host in sorted(result.broken):
         problems += result.broken[host]
-    for line in problems + missing_pictures(result.pages, paths.site_dir, site_picture):
+    parts = {host: parts_of(page) for host, page in result.pages.items()}
+    for key, block in (blocks or {}).items():
+        host = str(key).lower()
+        if host in result.broken and isinstance(block, dict):
+            parts[host] = readable_parts(block)
+    for host in sorted(parts):
+        problems += missing_among(host, parts[host].pictures, paths.site_dir, site_picture)
+    for line in problems:
         print(f"  {line}")
-    for host, page in sorted(result.pages.items()):
-        for look in looks(page.colors.given(), page.colors_dark.given()):
+    for host in sorted(parts):
+        for look in _shown_looks(parts[host]):
             for what, ratio in look.low_contrast():
                 print(
                     f"  warning: {host}, {look.name} look: {what} has a contrast of "
                     f"{ratio:.1f}, under {MINIMUM_CONTRAST}"
                 )
+
+
+def _shown_looks(parts: PageParts) -> list[Look]:
+    """The looks a visitor can ever get: a fixed theme shows one, and the other one's colours
+    are not worth a warning."""
+    if parts.colors is None:
+        return []
+    dark_given = parts.colors_dark.given() if parts.colors_dark is not None else {}
+    light, dark = looks(parts.colors.given(), dark_given)
+    shown = [light] if parts.theme is not Theme.DARK else []
+    if parts.theme is not Theme.LIGHT and parts.colors_dark is not None:
+        shown.append(dark)
+    return shown
 
 
 def migrate_folder(paths: ConfigPaths, host: str, routes: list[str], *, act: bool) -> int:

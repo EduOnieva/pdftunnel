@@ -92,7 +92,8 @@ The default colours:
 
 The text on the large button is white or near-black, whichever reads better on your accent.
 `pdftunnel check-config` warns when a pair of your colours has too little contrast to read
-well; it never refuses.
+well; it never refuses. It warns about the looks that the page can show: with `theme: light`
+it says nothing about the dark colours, and the other way round.
 
 ## What is on the page
 
@@ -198,6 +199,9 @@ This file never stops the documents.
 - Each problem is logged once, with its place: `site/pages.yaml: docs.example.com:
   links[0].url: must start with https://`. Search the log for `pages.yaml`.
 - After every change one line says how many pages work: `List pages: 1 working, 0 broken`.
+- `pdftunnel check-config` prints the same lines without starting anything. For a broken
+  block it also names the pictures that are missing and the colour pairs that read badly, as
+  far as the block can be read, so that one run shows everything there is to repair.
 - A change is in use 2 to 4 seconds after it was saved ([[Configuration]]).
 
 ## Your own stylesheet

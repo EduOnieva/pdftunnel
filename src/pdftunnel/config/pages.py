@@ -210,6 +210,48 @@ class Page(BaseModel):
 
 
 @dataclass(frozen=True)
+class PageParts:
+    """What `check-config` warns about: the colours, the theme that says which looks are ever
+    shown, and the pictures. Of a working page, or what can still be read of a broken block."""
+
+    colors: PageColors | None  # None: not readable, so nothing is said about any look
+    colors_dark: PageColors | None  # None: nothing is said about the dark look
+    theme: Theme
+    pictures: list[tuple[str, str]]  # (place, name)
+
+
+def parts_of(page: Page) -> PageParts:
+    return PageParts(page.colors, page.colors_dark, page.theme, page.pictures())
+
+
+def _colors_of(value: Any) -> PageColors | None:
+    try:
+        return PageColors.model_validate(value if value is not None else {})
+    except ValidationError:
+        return None
+
+
+def readable_parts(block: dict[Any, Any]) -> PageParts:
+    """The parts of a block that is broken for another reason, each read on its own. A part
+    that is itself the mistake is left out: its own line already says so."""
+    try:
+        theme = Theme(block.get("theme") or Theme.AUTO)
+    except ValueError:
+        theme = Theme.AUTO
+    named: list[tuple[str, Any]] = [(key, block.get(key)) for key in ("logo", "logo_dark", "image")]
+    links = block.get("links")
+    for i, link in enumerate(links if isinstance(links, list) else []):
+        if isinstance(link, dict):
+            named += [(f"links[{i}].{key}", link.get(key)) for key in ("icon", "icon_dark")]
+    pictures = [
+        (place, name) for place, name in named if isinstance(name, str) and is_picture_name(name)
+    ]
+    return PageParts(
+        _colors_of(block.get("colors")), _colors_of(block.get("colors_dark")), theme, pictures
+    )
+
+
+@dataclass(frozen=True)
 class PagesResult:
     """What one reading of the file gave, checked against one configuration."""
 
@@ -269,10 +311,19 @@ def missing_pictures(pages: dict[str, Page], site_dir: Path, find: PictureFinder
     that leaves site/ is not there: the page would leave it out too."""
     lines: list[str] = []
     for host, page in pages.items():
-        for place, name in page.pictures():
-            if find(site_dir, name) is None:
-                lines.append(f"{SOURCE}: {host}: {place}: {name} is not in site/")
+        lines += missing_among(host, page.pictures(), site_dir, find)
     return lines
+
+
+def missing_among(
+    host: str, pictures: list[tuple[str, str]], site_dir: Path, find: PictureFinder
+) -> list[str]:
+    """The lines for one host name's pictures, each (place, name)."""
+    return [
+        f"{SOURCE}: {host}: {place}: {name} is not in site/"
+        for place, name in pictures
+        if find(site_dir, name) is None
+    ]
 
 
 class SitePages:

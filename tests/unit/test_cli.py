@@ -321,6 +321,116 @@ def test_check_config_names_a_missing_picture_of_the_dark_look(monkeypatch, path
     assert "logo: logo.png is not" not in out
 
 
+def _check_pages_file(monkeypatch, paths, capsys, text: str) -> str:
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    paths.config_file.write_text(CONFIG)
+    paths.site_dir.mkdir(exist_ok=True)
+    paths.pages_file.write_text(text)
+    assert main(["check-config"]) == 0  # never a refusal
+    return str(capsys.readouterr().out)
+
+
+def test_check_config_says_everything_about_a_broken_page(monkeypatch, paths, capsys):
+    """One run: the mistake, and the weak colours and missing pictures next to it. In 2.0
+    those two showed only after the repair."""
+    (paths.site_dir).mkdir()
+    (paths.site_dir / "there.svg").write_bytes(b"<svg/>")
+    out = _check_pages_file(
+        monkeypatch,
+        paths,
+        capsys,
+        f"{HOST}:\n  title: Guides\n  logo: logo.png\n  logo_dark: dark.png\n"
+        "  colors: {accent: '#FFEB3B'}\n  colors_dark: {text: '#202020'}\n"
+        "  links:\n"
+        "    - {name: N, url: 'http://x.example', icon: there.svg, icon_dark: gone.svg}\n",
+    )
+    assert "List pages: 0 working, 1 broken\n" in out
+    assert f"  site/pages.yaml: {HOST}: links[0].url: must start with https://\n" in out
+    assert f"  site/pages.yaml: {HOST}: logo: logo.png is not in site/\n" in out
+    assert f"  site/pages.yaml: {HOST}: logo_dark: dark.png is not in site/\n" in out
+    assert f"  site/pages.yaml: {HOST}: links[0].icon_dark: gone.svg is not in site/\n" in out
+    assert "there.svg" not in out
+    assert f"  warning: {HOST}, light look: link colour on card has a contrast of 1.2" in out
+    assert f"  warning: {HOST}, dark look: text on card has a contrast of" in out
+    assert f"  {HOST}: " not in out.replace(f"  site/pages.yaml: {HOST}: ", "")  # no card count
+
+
+def test_check_config_leaves_out_the_part_that_is_the_mistake(monkeypatch, paths, capsys):
+    out = _check_pages_file(
+        monkeypatch,
+        paths,
+        capsys,
+        f"{HOST}:\n  title: Guides\n  logo: logo.gif\n  colors: {{accent: red}}\n"
+        "  colors_dark: {text: '#202020'}\n",
+    )
+    assert f"  site/pages.yaml: {HOST}: logo: must be a picture in site/" in out
+    assert f"  site/pages.yaml: {HOST}: colors.accent: must be a colour" in out
+    assert "is not in site/" not in out  # logo.gif is no picture name: nothing to look for
+    assert "warning:" not in out  # without the light colours no look can be worked out
+
+
+def test_check_config_with_broken_dark_colours_still_warns_about_the_light_look(
+    monkeypatch, paths, capsys
+):
+    out = _check_pages_file(
+        monkeypatch,
+        paths,
+        capsys,
+        f"{HOST}:\n  title: Guides\n  colors: {{accent: '#FFEB3B'}}\n"
+        "  colors_dark: {text: nope}\n",
+    )
+    assert f"  warning: {HOST}, light look: link colour on card" in out
+    assert "dark look" not in out
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "  title: T\n  nope: 1\n  links: 7\n  colors: [1, 2]\n  theme: [x]\n  logo: {a: b}\n",
+        "  title: T\n  nope: 1\n  links: [7, [a], {icon: 3, icon_dark: [x]}]\n  logo: 5\n",
+        "  title: T\n  nope: 1\n  logo: ../../etc/passwd\n  image: pages.yaml\n",
+        "  title: T\n  nope: 1\n  links:\n    - {icon: 'a/b.png', icon_dark: '.hidden.png'}\n",
+    ],
+)
+def test_check_config_reads_a_broken_block_of_any_shape(monkeypatch, paths, capsys, block):
+    """What is read of a broken block is whatever YAML gave: every type, every name."""
+    out = _check_pages_file(monkeypatch, paths, capsys, f"{HOST}:\n{block}")
+    assert "List pages: 0 working, 1 broken\n" in out
+    assert f"  site/pages.yaml: {HOST}: nope: " in out
+    assert "is not in site/" not in out  # no name here is a picture's name
+
+
+def test_check_config_with_a_block_that_is_no_mapping(monkeypatch, paths, capsys):
+    out = _check_pages_file(monkeypatch, paths, capsys, f"{HOST}: 7\n")
+    assert f"  site/pages.yaml: {HOST}: must be a mapping of the page's settings\n" in out
+    assert "warning:" not in out
+
+
+@pytest.mark.parametrize(
+    ("theme", "warned", "silent"),
+    [
+        ("light", ["light look"], ["dark look"]),
+        ("dark", ["dark look"], ["light look"]),
+        ("auto", ["light look", "dark look"], []),
+        ("blue", ["light look", "dark look"], []),  # not a theme: the block is broken anyway
+    ],
+)
+def test_check_config_warns_only_about_a_look_the_theme_shows(
+    monkeypatch, paths, capsys, theme, warned, silent
+):
+    out = _check_pages_file(
+        monkeypatch,
+        paths,
+        capsys,
+        f"{HOST}:\n  title: Guides\n  theme: {theme}\n"
+        "  colors: {text: '#F0F0F0'}\n  colors_dark: {text: '#202020'}\n",
+    )
+    for look in warned:
+        assert f"  warning: {HOST}, {look}: text on card has a contrast of" in out
+    for look in silent:
+        assert look not in out
+
+
 def test_check_config_says_which_stylesheet_is_not_used(monkeypatch, paths, capsys):
     monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
     paths.config_file.write_text(CONFIG)
