@@ -55,12 +55,13 @@ tests/
   web/          every public endpoint through httpx against the ASGI app
   panel/        every page and form of the panel, the same way
 scripts/smoke.sh  the built image, both containers, as the compose file runs them
+scripts/only-patch-updates.sh  reads a Dependabot commit for the workflow "Security updates"
 docs/wiki/      the guides (pushed to the GitHub wiki by hand)
 ```
 
 ## Rules that shape the code
 
-1. **One place turns a URL into a path on disk:** `RouteTable.match`, with one sibling in the same module for the pictures of a list page. Every safety rule (regular file, resolved path stays inside the document's own folder, no dotfiles, no `..`, checked again on what a link leads to) lives there with its own tests. Never open a file for a request anywhere else. The panel has one such place of its own for the ids in its addresses (`panel/address.py`).
+1. **One place turns a URL into a path on disk:** `RouteTable.match`, with two siblings in the same module for what `site/` serves: the pictures of a list page, and the fonts of the owner's stylesheet. Every safety rule (regular file, resolved path stays inside the document's own folder, no dotfiles, no `..`, checked again on what a link leads to) lives there with its own tests. Never open a file for a request anywhere else. The panel has one such place of its own for the ids in its addresses (`panel/address.py`).
 2. **Anything with a side effect takes its dependency as a parameter** (child process, key fetch, time, randomness). Unit tests use fakes and never touch the network.
 3. **A broken edit never takes a public page down:** a broken `config.yaml` at startup = refuse with exit code 2 and one line per problem; broken while running = keep the last good state, report once. A broken document or a broken list page is never a refusal: it is reported, and everything else is served.
 4. **Secrets** come from the environment or `FILE__<VAR>`. Never in `config.yaml`, never on a command line, never in a log line.
