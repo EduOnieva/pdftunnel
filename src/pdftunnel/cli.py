@@ -32,6 +32,7 @@ from pdftunnel.config import (
 from pdftunnel.config.env import TunnelMode
 from pdftunnel.config.pages import (
     EXAMPLE_PAGES,
+    SOURCE,
     PageParts,
     Theme,
     check_blocks,
@@ -45,9 +46,9 @@ from pdftunnel.migrate import HalfDoneError, MigrateError, carry_out, make_plan
 from pdftunnel.panel import admin_refusals, run_admin
 from pdftunnel.panel.password import hash_password
 from pdftunnel.paths import ConfigPaths
-from pdftunnel.serve import Counters, RouteTable, site_picture
+from pdftunnel.serve import Counters, RouteTable, request_host, site_picture
 from pdftunnel.store import Documents, DocumentStore, Entry
-from pdftunnel.web.pages import card_entries
+from pdftunnel.web.pages import card_entries, list_page_html
 
 EXIT_FAILED = 1  # a command that began its work and could not finish it
 EXIT_CONFIG_ERROR = 2
@@ -82,6 +83,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "print-example-pages", help="print an example site/pages.yaml with every key explained"
     )
+    print_page = commands.add_parser(
+        "print-page",
+        help="print a host name's list page as one HTML file, to look at it before it is public",
+    )
+    print_page.add_argument("--host", required=True, help="the host name whose page is printed")
     commands.add_parser("healthcheck", help="exit 0 when the local server reports healthy")
     migrate = commands.add_parser(
         "migrate",
@@ -169,8 +175,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "healthcheck":
         return healthcheck(env.web_port)
 
-    configure_logging(env.log_level)
     paths = ConfigPaths(config_dir=env.config_dir)
+    if args.command == "print-page":
+        # Before the log is set up: it writes to stdout, where only the page may go
+        try:
+            return print_page(paths, load_config(paths), args.host)
+        except ConfigError as exc:
+            return _report(exc)
+    configure_logging(env.log_level)
     if args.command == "migrate":
         return migrate_folder(paths, args.host, args.route, act=args.act)
     if args.command == "admin":
@@ -314,6 +326,44 @@ def _shown_looks(parts: PageParts) -> list[Look]:
     if parts.theme is not Theme.LIGHT and parts.colors_dark is not None:
         shown.append(dark)
     return shown
+
+
+def print_page(paths: ConfigPaths, config: Config, name: str) -> int:
+    """The list page of one host name on stdout, as one file that stands alone. Without a
+    working page: why, on stderr."""
+    host = request_host(name)
+    blocks, file_problem = read_pages_file(paths.pages_file)
+    result = check_blocks(blocks or {}, config)
+    page = result.pages.get(host)
+    if page is None:
+        if host not in config.host_set:
+            reasons = [f"{host} is not one of hosts: in config.yaml"]
+        elif file_problem:
+            reasons = [file_problem]
+        else:
+            reasons = result.broken.get(host) or [f"{SOURCE}: no block for {host}"]
+        print(f"No list page for {host}:", file=sys.stderr)
+        for reason in reasons:
+            print(f"  {reason}", file=sys.stderr)
+        return EXIT_FAILED
+    documents, table = _read_documents(paths, config)
+    if table.match(host, "/") is not None:
+        print(
+            f"Note: a document lives at / under {host}. Visitors get it, not this page.",
+            file=sys.stderr,
+        )
+    html = list_page_html(
+        config,
+        documents,
+        table,
+        paths.site_dir,
+        host,
+        page,
+        custom_css=paths.stylesheet(),
+        standalone=True,
+    )
+    print(html)
+    return 0
 
 
 def migrate_folder(paths: ConfigPaths, host: str, routes: list[str], *, act: bool) -> int:

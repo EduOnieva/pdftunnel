@@ -133,6 +133,13 @@ status="$(get -o /dev/null -w '%{http_code}' -X POST "$BASE/")"
 [ "$status" = 405 ] || fail "POST returned $status"
 
 echo "== list pages and the pictures of site/"
+# The page as one file: nothing but the page on stdout, the logo inside it
+PRINTED="$(docker run --rm $AS_ME $MOUNTS "$IMAGE" print-page --host "$LIST")"
+[ "${PRINTED:0:15}" = '<!doctype html>' ] || fail "print-page does not start with the page: ${PRINTED:0:80}"
+grep -q 'src="data:image/png;base64,' <<<"$PRINTED" || fail "print-page: the logo is not inside the file"
+grep -q "href=\"https://$LIST/listed-guide\"" <<<"$PRINTED" || fail "print-page: no whole address on the card"
+docker run --rm $AS_ME $MOUNTS "$IMAGE" print-page --host "$BARE" >/dev/null 2>&1 \
+  && fail "print-page gave a page for a host name without one"
 PAGE="$(curl -s -H "Host: $LIST" "$BASE/")"
 grep -q '<h1>Smoke guides</h1>' <<<"$PAGE" || fail "no list page under $LIST: $PAGE"
 grep -q 'The listed guide' <<<"$PAGE" || fail "the listed document is not on the page"

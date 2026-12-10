@@ -204,6 +204,30 @@ This file never stops the documents.
   far as the block can be read, so that one run shows everything there is to repair.
 - A change is in use 2 to 4 seconds after it was saved ([[Configuration]]).
 
+## Looking at a page before its name is public
+
+A host name shows its list page only once requests under that name reach pdftunnel. To see the
+page before that, with the name in `hosts:` and its block in `pages.yaml`:
+
+```bash
+docker exec pdftunnel pdftunnel print-page --host docs.example.com > page.html
+```
+
+Open `page.html` in a browser. It is one file that stands alone: the stylesheets are inside
+it, `custom.css` too, and so are the pictures of `site/`, the ones that `custom.css` names as
+`url("site/<name>")` included. It shows both looks: switch the device or the browser to dark.
+
+- The command only reads. It starts nothing, opens no port and writes no file: the `>` is
+  yours.
+- A card's link is written with `https://<name>` in front; it works once the name is public.
+- It is the same page, but not byte for byte what is served, and a browser applies no
+  `Content-Security-Policy` to a file opened from a disk. What that header would refuse (a
+  picture or a font from another site) still shows here.
+- Without a working page for the name, it says why and prints nothing: the name is not in
+  `hosts:`, it has no block, or the block's problems.
+- When a document lives at `/` under that name, it says so: visitors get the document, not
+  the page.
+
 ## Your own stylesheet
 
 `config/custom.css`, when it exists, is loaded after the page's own stylesheet

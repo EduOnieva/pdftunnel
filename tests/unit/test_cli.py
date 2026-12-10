@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -429,6 +430,140 @@ def test_check_config_warns_only_about_a_look_the_theme_shows(
         assert f"  warning: {HOST}, {look}: text on card has a contrast of" in out
     for look in silent:
         assert look not in out
+
+
+class TestPrintPage:
+    """The list page as one file that stands alone, on stdout and nothing else there."""
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    PNG_ADDRESS = "data:image/png;base64,iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAA"
+
+    @pytest.fixture
+    def site(self, monkeypatch, paths):
+        monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+        paths.config_file.write_text(CONFIG)
+        paths.site_dir.mkdir()
+        for name in ("logo.png", "logo-dark.png", "icon.png", "paws.png"):
+            (paths.site_dir / name).write_bytes(self.PNG)
+        paths.pages_file.write_text(
+            f"{HOST}:\n  title: Free guides\n  logo: logo.png\n  logo_dark: logo-dark.png\n"
+            "  image: preview.png\n  colors: {accent: '#123456'}\n"
+            "  links:\n    - {name: N, url: 'https://s.example/', icon: icon.png}\n"
+            f"{OTHER}:\n  title: Other\n  links: [{{name: N, url: 'http://x.example'}}]\n"
+        )
+        return paths
+
+    def test_one_file_with_everything_inside(self, site, capsys):
+        site.site_custom_css.write_text(
+            'body { background-image: url("site/paws.png") }\n'
+            ".a { background: url(/_pdftunnel/site/paws.png) }\n"
+            ".b { background: url('site/nope.png') }\n"
+            ".c { background: url(site/pages.yaml) }\n"
+            '.d::after { content: "</style><script>alert(1)</script>" }\n'
+        )
+        assert main(["print-page", "--host", HOST]) == 0
+        captured = capsys.readouterr()
+        html = captured.out
+        assert html.startswith("<!doctype html>") and html.rstrip().endswith("</html>")
+        assert "<h1>Free guides</h1>" in html
+        # The stylesheets are inside: the page's own, the colours, the owner's
+        assert '<link rel="stylesheet"' not in html and html.count("</style>") == 3
+        assert ".cards{" in html and "--accent:#123456" in html
+        # The pictures are inside, the ones the stylesheet names too
+        assert f'<img class="logo" src="{self.PNG_ADDRESS}" alt="">' in html
+        assert f'<source srcset="{self.PNG_ADDRESS}" media="(prefers-color-scheme: dark)">' in html
+        assert f'<link rel="icon" href="{self.PNG_ADDRESS}">' in html
+        assert f'body {{ background-image: url("{self.PNG_ADDRESS}") }}' in html
+        assert f'.a {{ background: url("{self.PNG_ADDRESS}") }}' in html
+        # What is not a picture of site/ stays as it was written, and is never read
+        assert ".b { background: url('site/nope.png') }" in html
+        assert ".c { background: url(site/pages.yaml) }" in html
+        assert "title: Free guides" not in html
+        # Nothing in the owner's stylesheet ends its block
+        assert "<script" not in html.replace("<\\/style><script>", "")
+        assert html.count("</style>") == 3
+        # A card leads to the document's whole address: the file is opened from a disk
+        assert f'<a class="open" href="https://{HOST}/docs/">' in html
+        assert 'src="/_pdftunnel' not in html and 'href="/' not in html
+        assert "Note: a document lives at /" in captured.err  # the fixture has one
+
+    def test_it_reads_and_writes_nothing(self, site):
+        before = sorted(p.relative_to(site.config_dir) for p in site.config_dir.rglob("*"))
+        assert main(["print-page", "--host", HOST]) == 0
+        after = sorted(p.relative_to(site.config_dir) for p in site.config_dir.rglob("*"))
+        assert after == before  # no state/, no example file
+
+    def test_the_name_as_a_person_types_it(self, site, capsys):
+        assert main(["print-page", "--host", f"{HOST.upper()}."]) == 0
+        assert "<h1>Free guides</h1>" in capsys.readouterr().out
+
+    def test_log_lines_do_not_reach_the_page(self, site, capsys):
+        write_document(site, "broken-b0b0", "host: [")
+        assert main(["print-page", "--host", HOST]) == 0
+        out = capsys.readouterr().out
+        assert out.startswith("<!doctype html>") and "broken-b0b0" not in out
+
+    def test_a_missing_picture_is_left_out(self, site, capsys):
+        (site.site_dir / "logo.png").unlink()
+        (site.site_dir / "icon.png").unlink()
+        assert main(["print-page", "--host", HOST]) == 0
+        html = capsys.readouterr().out
+        assert "<img" not in html and 'rel="icon"' not in html
+
+    def test_a_picture_that_cannot_be_read_is_left_out(self, site, capsys, monkeypatch):
+        def refuse(self):
+            raise PermissionError
+
+        monkeypatch.setattr(Path, "read_bytes", refuse)
+        assert main(["print-page", "--host", HOST]) == 0
+        html = capsys.readouterr().out
+        assert 'src=""' in html and "data:" not in html
+
+    def test_a_stylesheet_that_cannot_be_read_is_left_out(self, site, capsys):
+        site.site_custom_css.write_text("h1{color:red}")
+        site.site_custom_css.chmod(0)
+        if os.access(site.site_custom_css, os.R_OK):
+            pytest.skip("this user reads every file")
+        assert main(["print-page", "--host", HOST]) == 0
+        html = capsys.readouterr().out
+        assert "<h1>Free guides</h1>" in html and "color:red" not in html
+
+    @pytest.mark.parametrize(
+        ("host", "reason"),
+        [
+            ("nope.example.net", "nope.example.net is not one of hosts: in config.yaml"),
+            (OTHER, f"site/pages.yaml: {OTHER}: links[0].url: must start with https://"),
+        ],
+    )
+    def test_without_a_working_page_it_says_why(self, site, capsys, host, reason):
+        assert main(["print-page", "--host", host]) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == f"No list page for {host}:\n  {reason}\n"
+
+    def test_a_host_name_without_a_block(self, site, capsys):
+        site.pages_file.write_text(f"{OTHER}:\n  title: Other\n")
+        assert main(["print-page", "--host", HOST]) == 1
+        assert f"  site/pages.yaml: no block for {HOST}\n" in capsys.readouterr().err
+        site.pages_file.unlink()
+        assert main(["print-page", "--host", HOST]) == 1
+        assert f"  site/pages.yaml: no block for {HOST}\n" in capsys.readouterr().err
+
+    def test_a_pages_file_that_is_broken_as_a_whole(self, site, capsys):
+        site.pages_file.write_text("- not a mapping\n")
+        assert main(["print-page", "--host", HOST]) == 1
+        captured = capsys.readouterr()
+        assert captured.out == "" and "the top level must be a mapping" in captured.err
+
+    def test_a_broken_config(self, site, capsys):
+        site.config_file.write_text("hosts: [https://nope]\n")
+        assert main(["print-page", "--host", HOST]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == "" and "Configuration error:" in captured.err
+
+    def test_the_host_is_asked_for(self, site):
+        with pytest.raises(SystemExit):
+            main(["print-page"])
 
 
 def test_check_config_says_which_stylesheet_is_not_used(monkeypatch, paths, capsys):

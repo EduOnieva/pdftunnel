@@ -10,6 +10,10 @@
   only `logo` and `icon`; `dark` shows the dark ones. `logo` and `icon` are the fallback: a dark
   picture that is not in `site/` is reported and the other one is shown, and a dark key without
   its light one is a problem of the block. The tab's icon stays `logo`.
+- `pdftunnel print-page --host <name>` prints a list page as one HTML file that stands alone,
+  with its stylesheets and the pictures of `site/` inside it, to look at a page before its host
+  name is public: `docker exec pdftunnel pdftunnel print-page --host docs.example.com >
+  page.html`. It only reads, starts nothing and opens no port.
 - Your own stylesheet may live in `site/custom.css`. `site/` is mounted as a folder, so a file
   that an editor or a deploy replaces is in use at once; `custom.css` in its 2.0 place is a
   file mounted alone, which Docker shows with its old content until a restart. The 2.0 place

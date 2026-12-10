@@ -1,6 +1,8 @@
 """The HTML pages: the list page of a host name, folder listings, the stylesheets and the
 pictures of `site/`."""
 
+import base64
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,12 +13,14 @@ from fastapi.responses import HTMLResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from pdftunnel.colors import looks
-from pdftunnel.config.pages import Order, Page, Theme
+from pdftunnel.config.pages import PICTURE_NAME, Order, Page, Theme
+from pdftunnel.config.schema import Config
 from pdftunnel.i18n import words
 from pdftunnel.serve import (
     PAGE_CSP,
     ListingMatch,
     RouteTable,
+    media_type_for,
     page_cache_control,
     picture_response,
     site_picture,
@@ -150,8 +154,8 @@ def card_entries(documents: Documents, routes: RouteTable, host: str, page: Page
     return pinned + others
 
 
-def _cards(deps: WebDeps, host: str, page: Page) -> list[dict[str, Any]]:
-    shown = card_entries(deps.source.documents, deps.source.routes, host, page)
+def _cards(documents: Documents, routes: RouteTable, host: str, page: Page) -> list[dict[str, Any]]:
+    shown = card_entries(documents, routes, host, page)
     return [
         {
             "href": encoded_address(entry.document.path),
@@ -179,13 +183,68 @@ def _variables(page: Page) -> tuple[str, str]:
     )
 
 
-def list_page(deps: WebDeps, host: str, page: Page) -> HTMLResponse:
-    language = page.language or deps.source.config.site.language
+def _data_address(path: Path) -> str:
+    """A file as an address that carries it, or nothing when it cannot be read."""
+    try:
+        content = path.read_bytes()
+    except OSError:
+        return ""
+    return f"data:{media_type_for(path)};base64,{base64.b64encode(content).decode('ascii')}"
+
+
+# A file of site/ as a stylesheet names it: relative to custom.css, or with the whole path
+_SITE_URL = re.compile(
+    rf"""url\(\s*(?P<quote>["']?)(?:{ASSET_PREFIX}/)?site/(?P<name>{PICTURE_NAME.pattern})"""
+    r"""(?P=quote)\s*\)"""
+)
+
+
+def _standalone_css(text: str, site_dir: Path) -> str:
+    """A stylesheet made fit for a `<style>` block of a file that stands alone: the files of
+    `site/` it names are carried inside it, and nothing in it ends the block."""
+
+    def carried(found: re.Match[str]) -> str:
+        path = site_picture(site_dir, found["name"])
+        address = _data_address(path) if path is not None else ""
+        return f'url("{address}")' if address else found[0]
+
+    # `<\/` is the same text to a stylesheet, and no end of the block to the page
+    return _SITE_URL.sub(carried, text).replace("</", "<\\/")
+
+
+def _read_css(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def list_page_html(
+    config: Config,
+    documents: Documents,
+    routes: RouteTable,
+    site_dir: Path,
+    host: str,
+    page: Page,
+    *,
+    custom_css: Path | None,
+    standalone: bool = False,
+) -> str:
+    """A host name's list page. `standalone` is what `print-page` asks for: one file to open
+    from a disk, with the stylesheets and the pictures inside it and whole addresses on the
+    cards. Everything else is the page as it is served."""
+    language = page.language or config.site.language
     texts = words(language)
 
     def picture(name: str | None) -> str:
         # Looked at for every visit: a picture that arrives later is on the next one
-        return name if name and site_picture(deps.site_dir, name) is not None else ""
+        return name if name and site_picture(site_dir, name) is not None else ""
+
+    def site_url(name: str) -> str:
+        if not standalone:
+            return f"{ASSET_PREFIX}/site/{name}"
+        path = site_picture(site_dir, name)
+        return _data_address(path) if path is not None else ""
 
     def by_look(light_name: str | None, dark_name: str | None) -> dict[str, str]:
         """The picture the page names, and the one a browser takes in its place in the dark
@@ -199,7 +258,12 @@ def list_page(deps: WebDeps, host: str, page: Page) -> HTMLResponse:
         return {"src": light, "dark": dark if light else ""}
 
     variables, color_scheme = _variables(page)
-    html = _env.get_template("page.html").render(
+    styles: list[str] | None = None
+    if standalone:
+        styles = [_read_css(STATIC / "page.css"), variables]
+        if custom_css is not None:
+            styles.append(_standalone_css(_read_css(custom_css), site_dir))
+    return _env.get_template("page.html").render(
         language=language.value,
         words=texts,
         labels={
@@ -221,11 +285,27 @@ def list_page(deps: WebDeps, host: str, page: Page) -> HTMLResponse:
             }
             for link in page.links
         ],
-        cards=_cards(deps, host, page),
+        cards=_cards(documents, routes, host, page),
         variables=variables,
         color_scheme=color_scheme,
         asset_prefix=ASSET_PREFIX,
-        custom_css=deps.custom_css is not None,
+        custom_css=custom_css is not None,
+        styles=styles,
+        site_url=site_url,
+        link_base=f"https://{host}" if standalone else "",
+    )
+
+
+def list_page(deps: WebDeps, host: str, page: Page) -> HTMLResponse:
+    source = deps.source
+    html = list_page_html(
+        source.config,
+        source.documents,
+        source.routes,
+        deps.site_dir,
+        host,
+        page,
+        custom_css=Path(deps.custom_css) if deps.custom_css is not None else None,
     )
     headers = {
         "content-security-policy": PAGE_CSP,

@@ -25,4 +25,3 @@ the changelog.
   front ends the other wait.
 - In the panel's "New document" form, the address choice opens on "I type the address", not
   on "Create a secret address".
-- A way to look at a list page before its host name is public.
