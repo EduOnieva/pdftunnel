@@ -24,6 +24,9 @@
 - `check-config` says everything about a list page that is broken: next to the mistake, the
   named pictures that are missing and the colour pairs with low contrast, from what can still
   be read of the block. In 2.0 those lines showed only after the repair, one run later.
+- In the panel's "New document" form the address choice opens on "I type the address", which
+  now stands first; it opened on the secret address. Sent without an address, the form is
+  refused before the file is read, as before.
 - The weekly rebuild of the release tags runs on Tuesdays at 04:23 UTC; it was on Mondays.
 
 ### Fixed

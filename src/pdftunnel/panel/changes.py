@@ -192,7 +192,9 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             "title": "",
             "host": first["name"],
             "address": "",
-            "address_mode": "secret",
+            # Where the choice opens: most documents are public ones. What a form sends
+            # without the choice is still a secret address (`read_settings`)
+            "address_mode": "typed",
             "filename": "",
             "disposition": "inline",
             "description": "",

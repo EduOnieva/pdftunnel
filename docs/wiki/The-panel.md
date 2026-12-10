@@ -81,7 +81,7 @@ The settings of a document:
 | The file | A PDF, up to `panel.upload_max_mb` |
 | Title | 1 to 120 characters |
 | Public name | One of `hosts:` |
-| Address | Typed by you, or a secret one: a slash and 22 random characters |
+| Address | Typed by you, or a secret one: a slash and 22 random characters. A new document's form opens on "I type the address"; without an address nothing is saved |
 | File name the reader sees | Default: the uploaded file's own name |
 | How it opens | In the browser, or as a download |
 | Short description, video link | Optional; shown on the document's card on the list page |

@@ -30,8 +30,8 @@
 {% else %}
 <fieldset>
   <legend>{{ words["panel.field.address"] }}</legend>
-  <label class="choice"><input type="radio" name="address_mode" value="secret"{% if values.address_mode != "typed" %} checked{% endif %}> {{ words["panel.field.address.secret"] }}</label>
   <label class="choice"><input type="radio" name="address_mode" value="typed"{% if values.address_mode == "typed" %} checked{% endif %}> {{ words["panel.field.address.typed"] }}</label>
+  <label class="choice"><input type="radio" name="address_mode" value="secret"{% if values.address_mode != "typed" %} checked{% endif %}> {{ words["panel.field.address.secret"] }}</label>
   <input id="address" name="address" type="text" value="{{ values.address }}" placeholder="/price-list" aria-label="{{ words["panel.field.address"] }}">
 </fieldset>
 {% endif %}

@@ -292,6 +292,31 @@ class TestRefusedUploads:
         assert 'id="address-error"' in response.text
         assert list(paths.incoming_dir.iterdir()) == []
 
+    async def test_the_form_as_it_opens_saves_nothing_without_an_address(self, signed, deps, paths):
+        """The choice opens on "I type the address" with an empty field: sent like that, the
+        form is refused at the address, and the choice the person made is shown again."""
+        before = ids(paths)
+        response = await upload(signed, deps, address_mode="typed", address="")
+        assert response.status_code == 400 and 'id="address-error"' in response.text
+        assert 'name="address_mode" value="typed" checked' in response.text
+        assert 'name="address_mode" value="secret" checked' not in response.text
+        assert new_ids(paths, before) == [] and list(paths.incoming_dir.iterdir()) == []
+
+    async def test_a_refused_form_keeps_the_secret_choice(self, signed, deps, paths):
+        response = await upload(signed, deps, address_mode="secret", title="")
+        assert response.status_code == 400
+        assert 'name="address_mode" value="secret" checked' in response.text
+        assert 'name="address_mode" value="typed" checked' not in response.text
+
+    async def test_a_form_without_the_choice_still_gets_a_secret_address(self, signed, deps, paths):
+        """A page that was open before the update, or a script: as in 2.0."""
+        before = ids(paths)
+        response = await upload(signed, deps)
+        assert response.status_code == 303
+        (doc_id,) = new_ids(paths, before)
+        route = yaml.safe_load((paths.routes_dir / doc_id / "route.yaml").read_text())
+        assert re.fullmatch(r"/[a-z0-9]{22}", route["path"])
+
     @pytest.mark.parametrize(
         "address", ["/api/x", "/healthz", "/_pdftunnel/x", "/a//b", "/a/../b", "/a?b", "/a#b", ""]
     )

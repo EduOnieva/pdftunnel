@@ -23,5 +23,3 @@ the changelog.
 - A time limit for a connection that is opened and never sends its request. The server
   library has none; the panel only ends a request whose body stops arriving. What stands in
   front ends the other wait.
-- In the panel's "New document" form, the address choice opens on "I type the address", not
-  on "Create a secret address".

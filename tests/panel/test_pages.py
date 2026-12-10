@@ -312,6 +312,14 @@ class TestTheListOfDocuments:
 
 
 class TestTheForms:
+    async def test_the_address_choice_opens_on_typed(self, signed):
+        html = (await signed.get("/new", params={"lang": "en"})).text
+        typed = '<input type="radio" name="address_mode" value="typed" checked> I type the address'
+        secret = '<input type="radio" name="address_mode" value="secret"> Make a secret address'
+        assert typed in html and secret in html
+        assert html.index(typed) < html.index(secret) < html.index('id="address"')
+        assert html.count(" checked>") >= 1 and html.count('name="address_mode"') == 2
+
     async def test_more_options_is_closed_and_its_fields_are_still_sent(self, signed, deps, paths):
         html = (await signed.get("/new", params={"lang": "en"})).text
         assert '<details class="more">' in html and "<summary>More options</summary>" in html
