@@ -88,8 +88,8 @@ The settings of a document:
 | On the list page | "No" also asks search engines to leave the document out |
 | Switched on | Off: the address answers "not found"; nothing is deleted |
 
-- The file name the reader sees, how it opens and the video link are under "More options" in
-  both forms. With one name in `hosts:`, the public name is not asked for.
+- Every setting is a plain field of both forms. With one name in `hosts:`, the public name is
+  not asked for.
 - An upload is read as it arrives and written straight to disk: it is never held in memory.
   A file that is not a PDF is refused at its first bytes, one that is too big at the byte that
   passes the limit, and a mistake in a text field before the file is read.

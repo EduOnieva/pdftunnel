@@ -45,24 +45,21 @@
 <p class="small">{{ words["panel.field.listed.hint"] }}</p>
 {% endmacro %}
 
-{# What is used less. Closed, its fields are sent like every other. It starts open when one
-   of them has something to show: a mistake, a video link, a document that is a download. #}
+{# The settings that the cards of a list page do not show. Plain fields: until 2.3 they sat in
+   a fold, "More options", and were easy to miss. #}
 {% macro more(values, errors) %}
-<details class="more"{% if errors.filename or errors.video or values.video or values.disposition == "attachment" %} open{% endif %}>
-  <summary>{{ words["panel.more"] }}</summary>
-  <label for="filename">{{ words["panel.field.filename"] }}</label>
-  <input id="filename" name="filename" type="text" value="{{ values.filename }}">
-  <p class="small">{{ words["panel.field.filename.hint"] }}</p>
-  {{ problem("filename") }}
+<label for="filename">{{ words["panel.field.filename"] }}</label>
+<input id="filename" name="filename" type="text" value="{{ values.filename }}">
+<p class="small">{{ words["panel.field.filename.hint"] }}</p>
+{{ problem("filename") }}
 
-  <label for="disposition">{{ words["panel.field.disposition"] }}</label>
-  <select id="disposition" name="disposition">
-    <option value="inline"{% if values.disposition != "attachment" %} selected{% endif %}>{{ words["panel.field.inline"] }}</option>
-    <option value="attachment"{% if values.disposition == "attachment" %} selected{% endif %}>{{ words["panel.field.attachment"] }}</option>
-  </select>
+<label for="disposition">{{ words["panel.field.disposition"] }}</label>
+<select id="disposition" name="disposition">
+  <option value="inline"{% if values.disposition != "attachment" %} selected{% endif %}>{{ words["panel.field.inline"] }}</option>
+  <option value="attachment"{% if values.disposition == "attachment" %} selected{% endif %}>{{ words["panel.field.attachment"] }}</option>
+</select>
 
-  <label for="video">{{ words["panel.field.video"] }}</label>
-  <input id="video" name="video" type="text" maxlength="500" value="{{ values.video }}" placeholder="https://">
-  {{ problem("video") }}
-</details>
+<label for="video">{{ words["panel.field.video"] }}</label>
+<input id="video" name="video" type="text" maxlength="500" value="{{ values.video }}" placeholder="https://">
+{{ problem("video") }}
 {% endmacro %}

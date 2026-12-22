@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Changed
+- In the panel's two forms the fold "More options" is gone: the file name the reader sees, how
+  the document opens and the video link are plain fields, where the fold was. In the fold they
+  were easy to miss.
 - The tests now send a forwarded address through the real server with `TRUSTED_PROXIES` set,
   for the panel and for the public side, and the smoke test does so on the built image. Until
   now that rule was only tested on requests made by hand, so a new version of the server

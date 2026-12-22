@@ -337,29 +337,21 @@ class TestTheForms:
         assert html.index(typed) < html.index(secret) < html.index('id="address"')
         assert html.count(" checked>") >= 1 and html.count('name="address_mode"') == 2
 
-    async def test_more_options_is_closed_and_its_fields_are_still_sent(self, signed, deps, paths):
+    async def test_every_setting_is_a_plain_field(self, signed, deps, paths):
+        """Until 2.3 three of them sat in a fold, "More options", and were easy to miss."""
         html = (await signed.get("/new", params={"lang": "en"})).text
-        assert '<details class="more">' in html and "<summary>More options</summary>" in html
-        more = html[html.index('<details class="more"') : html.index("</details>")]
-        for name in ("filename", "disposition", "video"):
-            assert f'name="{name}"' in more
-        for name in ("title", "address", "description", "listed"):
-            assert f'name="{name}"' in html and f'name="{name}"' not in more
+        assert "<details" not in html and "<summary" not in html and "More options" not in html
+        names = ("title", "address", "description", "listed", "filename", "disposition", "video")
+        places = [html.index(f'name="{name}"') for name in names]
+        assert places == sorted(places)
         # The file is still the last field: the server needs the text fields first
-        assert html.index("</details>") < html.index('name="file"')
+        assert places[-1] < html.index('name="file"')
 
     @pytest.mark.parametrize(
-        ("route", "open_"),
-        [
-            ({}, False),
-            ({"filename": "Reader.pdf"}, False),  # every upload has one: no reason to open
-            ({"video": "https://video.example/watch/abc"}, True),
-            ({"disposition": "attachment"}, True),
-        ],
+        "route",
+        [{}, {"video": "https://video.example/watch/abc"}, {"disposition": "attachment"}],
     )
-    async def test_more_options_opens_when_it_has_something_to_show(
-        self, signed, deps, paths, route, open_
-    ):
+    async def test_a_documents_page_shows_them_too(self, signed, deps, paths, route):
         write_document(
             paths,
             "more-m0r3",
@@ -368,9 +360,15 @@ class TestTheForms:
         )
         deps.source.reconfigure()
         html = (await signed.get("/d/more-m0r3")).text
-        assert ('<details class="more" open>' in html) is open_
+        assert "<details" not in html
+        for name in ("filename", "disposition", "video"):
+            assert f'name="{name}"' in html
+        if "video" in route:
+            assert 'value="https://video.example/watch/abc"' in html
+        chosen = route.get("disposition", "inline")
+        assert f'<option value="{chosen}" selected>' in html
 
-    async def test_a_mistake_in_it_opens_it(self, signed, deps):
+    async def test_a_mistake_in_one_of_them_is_said_at_its_field(self, signed, deps):
         form = {
             "csrf": csrf_of(deps, signed),
             "title": "T",
@@ -380,9 +378,8 @@ class TestTheForms:
         }
         response = await signed.post("/d/download-a1b2", data=form)
         assert response.status_code == 400
-        assert (
-            '<details class="more" open>' in response.text and 'id="video-error"' in response.text
-        )
+        html = response.text
+        assert html.index('id="video"') < html.index('id="video-error"')
 
     async def test_one_public_name_is_not_asked_for(self, signed, deps, paths):
         from pdftunnel.config.schema import Config
@@ -433,7 +430,7 @@ class TestOneDocument:
             "Opens: <strong>0</strong>",
             'action="/d/download-a1b2/disable"',
             'action="/d/download-a1b2" class="card"',
-            "<summary>More options</summary>",
+            'id="video"',
             'action="/d/download-a1b2/file"',
             "<dt>File</dt>",
             'action="/d/download-a1b2/secret"',
