@@ -163,7 +163,9 @@ Notes:
   a slash.
 - **The same address twice.** Only documents that are switched on compete for an address. Of
   two with the same `host` and `path`, the one whose id sorts first is served and the other is
-  reported as broken. The panel never makes such a clash.
+  reported as broken; with `starts_on`, the note above says who comes first. The panel never
+  makes such a clash, and since 2.3 it gives no document an address that another one has,
+  switched on or off ([[The panel]]). By hand it can still be done.
 - **A missing file is not a broken document.** The address is "not found" until the file is
   there, and nothing has to be reloaded when it arrives. `check-config`, `list` and the status
   API say that it is missing.

@@ -41,7 +41,7 @@ Cloudflare, and Cloudflare serves the visitors, with HTTPS and its cache in fron
 
 <p>
   <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/list-page.png" width="250" alt="A list page on a phone: a logo, a title, three links, and three cards, the first one pinned">
-  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-documents.png" width="250" alt="The panel on a phone: a menu of four tabs, and the documents of one host name, newest first, each with its link, its state, its opens and a button to copy the link">
+  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-documents.png" width="250" alt="The panel on a phone: a menu of four tabs, and the documents of one host name, newest first, each with its link, its state, its opens and a button to copy the link; the first one is timed, with the day and the time it opens">
   <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-new.png" width="250" alt="The panel's form for a new document: title, address, a short description, on the list page or not, and when it opens: now, at a time, or not yet">
 </p>
 
@@ -259,7 +259,7 @@ the steps and the way back.
 ## Security
 
 The promise: only switched-on documents are reachable, each under its own host name and
-address; the public process cannot change them; no public entry leads to the panel, and it has
+address, and one with a start time not before that moment; the public process cannot change them; no public entry leads to the panel, and it has
 one password. Both containers run as an unprivileged user, read-only, with every capability
 dropped and `no-new-privileges`. Every served path is resolved and checked to stay inside the
 document's own folder; dotfiles and files no document names are invisible. Every answer

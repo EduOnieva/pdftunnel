@@ -3,7 +3,8 @@
 pdftunnel serves documents to the public internet, and has a panel to upload them. Its
 promise:
 
-- only switched-on documents are reachable, each under its own host name and address;
+- only switched-on documents are reachable, each under its own host name and address, and
+  one with a start time not before that moment;
 - the public process cannot change them;
 - a document marked `access: true` is served only with a valid Cloudflare Access login;
 - no public entry leads to the panel, and it has one password;

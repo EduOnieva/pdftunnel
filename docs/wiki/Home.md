@@ -12,7 +12,8 @@ the quick start, the tables of settings. This wiki holds the longer guides.
   secrets, the hardening, image tags and updating.
 - [[Cloudflare]]: the tunnel and its entries, the cache and the Cache Rule, Cloudflare Access.
 - [[Configuration]]: every environment variable, `config.yaml`, `route.yaml`.
-- [[The panel]]: the password, where it must and must not be reachable, the trash, the log.
+- [[The panel]]: the password, where it must and must not be reachable, a document that
+  opens at a time, the trash, the log.
 - [[The list page]]: `pages.yaml` with every key, the pictures, search engines, your own
   stylesheet and fonts.
 - [[Behind a reverse proxy]]: without the built-in connector, and the visitor's address.

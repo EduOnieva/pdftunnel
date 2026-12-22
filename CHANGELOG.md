@@ -58,6 +58,7 @@ broken by an older image, so take the time away before going back.
 - Both rules are the panel's, and they are asked of an address that is typed new. Nothing
   changes in `route.yaml` or in what is served: a document keeps the address it has, documents
   that share an address keep working, and their other settings can still be saved.
+- The README's two pictures of the panel were taken again.
 - The help of `check-config` and `list` says "the unlisted ones too" where it said "the secret
   ones too".
 - In the panel's two forms the fold "More options" is gone: the file name the reader sees, how

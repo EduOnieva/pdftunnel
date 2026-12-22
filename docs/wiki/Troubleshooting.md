@@ -89,7 +89,8 @@ In order:
    `routes/<name> is not a document` otherwise.
 6. The file is there, the containers' user can read it (`chmod a+r`), and it is not a dotfile.
 7. Two switched-on documents have the same address: the one whose id sorts first is served;
-   the other is reported as broken.
+   the other is reported as broken. A document that is being served keeps its address
+   against one with a start time.
 
 `check-config` shows all of this in one line per document.
 
@@ -131,7 +132,8 @@ each problem is one line with its place. `List pages: 0 working, 1 broken` says 
 short.
 
 **A document is not on the page**
-It needs the tick "On the list page" (`listed: true`), it must be switched on, its file must
+It needs the tick "On the list page" (`listed: true`), it must be switched on, and its start
+time, if it has one, must have come; its file must
 be there, and it must belong to that host name. A folder document also needs `listing: true`.
 
 **The logo or an icon is missing**

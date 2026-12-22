@@ -68,7 +68,7 @@ does the same.
 
 | Page | What it is |
 |---|---|
-| Documents | Every document, grouped by host name and newest first: title, link, on or off, on the list page or not, size, date, opens. A card opens its document, and has its own button to copy the link |
+| Documents | Every document, grouped by host name and newest first: title, link, on, off or timed (with its time), on the list page or not, size, date, opens. A card opens its document, and has its own button to copy the link |
 | New document | Upload a PDF and choose its settings |
 | One document | Its link with a copy button; its state and opens with on / off, a time to switch itself on, and pin to the top of the list page; its settings; a new file; delete |
 | Trash | What was deleted or replaced, with the day each entry is removed for good |

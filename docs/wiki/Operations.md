@@ -124,7 +124,7 @@ both connectors, then stop the old one.
 
 ```
 docker exec pdftunnel pdftunnel check-config            # validate everything, list documents and pages
-docker exec pdftunnel pdftunnel list                    # the documents as a table, with their opens
+docker exec pdftunnel pdftunnel list                    # the documents as a table: on, off, timed or broken, and their opens
 docker exec pdftunnel pdftunnel print-config            # the general settings in use, as YAML
 docker exec pdftunnel pdftunnel healthcheck             # what Docker's HEALTHCHECK runs
 docker exec pdftunnel pdftunnel print-page --host <name> > page.html   # a list page as one file

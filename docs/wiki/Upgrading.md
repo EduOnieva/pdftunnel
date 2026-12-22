@@ -82,7 +82,8 @@ to stay.
 4. **Read the plan's warnings.** Two matter most:
 
    - `listed: true` is written out for every route that had it, and in 1.x that was the
-     default. In 2.0 those documents, secret links among them, are on the list page from the
+     default. In 2.0 those documents, the ones with an address nobody was meant to guess among
+     them, are on the list page from the
      day their host name has one, and they are open to search engines. Set `listed: false` in
      the `route.yaml` of each one that must stay private.
    - A `custom.css` was written for the 1.x pages. It now also lands on the list pages.
@@ -94,7 +95,7 @@ to stay.
    is enough ([[Cloudflare]]).
 
 7. **Check, then tidy.** `docker exec pdftunnel pdftunnel check-config` lists every document
-   (it prints the secret addresses too). Open a few links. Once all is well, `config/files/`
+   (it prints every address, the unlisted ones too). Open a few links. Once all is well, `config/files/`
    can be deleted. A dashboard that reads `/api/status` needs the new field names.
 
 ## The way back

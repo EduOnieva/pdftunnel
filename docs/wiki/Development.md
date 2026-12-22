@@ -67,16 +67,24 @@ A few rules shape it.
   against a folder with traversal attempts and links in both directions, the counters, the
   Access verifier with tokens signed by a generated key, the supervisor against the fake
   binary, the list pages' settings and colours, `migrate`, the CLI, the panel's password,
-  session, sign-in limit, upload reader and writer, and the application started on a free
-  port, reloaded, and stopped with a real SIGTERM.
+  session, sign-in limit, upload reader and writer, a document's start time with a clock the
+  tests set (also through the two nights of a year on which the clocks change), and both
+  applications started on a free port, reloaded, and stopped with a real SIGTERM. Those two
+  also send a forwarded address through the real server with `TRUSTED_PROXIES` set.
 - **Web** (`tests/web`): files with every header, Range, conditional requests, folder
   documents, host names, what must be "not found", Access documents with and without a token,
   the counters, the list page and its escaping, the status API, the health check.
 - **Panel** (`tests/panel`): the checks on every request, the sign-in, every form, uploads
-  that are too big, cut short or not a PDF, hostile names and ids, the trash.
+  that are too big, cut short or not a PDF, hostile names, ids and addresses, the trash, and
+  a start time from the form's fields to `route.yaml` and back to the page.
 - **Smoke** (`make smoke`): the image under the compose file's constraints with a bogus
   token: the public container, a run without its own connector, a run in a named time zone,
-  and the panel next to the public container with the split mounts.
+  and the panel next to the public container with the split mounts: an upload, the visitor's
+  address behind a trusted proxy, a document that opens by itself at its time with nothing
+  written, and a timed upload under a zone name of old that only the image's own time zone
+  data knows.
+- **A real browser**, by hand, for every change to a page of the panel: a browser sends what
+  the tests do not (`Origin`), and only a browser has a time zone of its own.
 
 `filterwarnings = error`, so a deprecation fails the test that triggers it. Coverage is
 above 99 %; the gate is 85 %.
@@ -154,7 +162,7 @@ run says so, and it is done by hand.
 
 Work happens on `develop`. `wip` is the scratch branch for trying things out. A release:
 
-1. Set `version` in `pyproject.toml` (two parts: after 2.2 comes 2.3) and turn the
+1. Set `version` in `pyproject.toml` (two parts: after 2.3 comes 2.4) and turn the
    changelog's *Unreleased* section into the version with the date.
 2. Commit on `develop`, merge `develop` into `main`, tag `vX.Y`, push both branches and the
    tag. The Release workflow refuses a tag that does not match the package version.
