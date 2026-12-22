@@ -162,7 +162,7 @@ run says so, and it is done by hand.
 
 Work happens on `develop`. `wip` is the scratch branch for trying things out. A release:
 
-1. Set `version` in `pyproject.toml` (two parts: after 2.3 comes 2.4) and turn the
+1. Set `version` in `pyproject.toml` (two parts: after 2.4 comes 2.5) and turn the
    changelog's *Unreleased* section into the version with the date.
 2. Commit on `develop`, merge `develop` into `main`, tag `vX.Y`, push both branches and the
    tag. The Release workflow refuses a tag that does not match the package version.
