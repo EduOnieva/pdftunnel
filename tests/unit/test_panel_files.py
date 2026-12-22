@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -288,13 +289,19 @@ class TestReplace:
             for number in range(150):
                 clock.now += timedelta(seconds=1)
                 content = b"%PDF-" + str(number).encode()
+                asked = len(answers)
                 writer.replace_file(
                     "download-a1b2", "catalogue.pdf", upload(writer, content), True, None
                 )
+                # Wait for the asker's next answer. Without this the count below was left to
+                # how the two threads took turns, and now and then the asker got too few
+                waited = time.monotonic() + 10
+                while len(answers) == asked and time.monotonic() < waited:
+                    time.sleep(0)
         finally:
             stop.set()
             asker.join()
-        assert len(answers) > 150 and None not in answers
+        assert len(answers) >= 150 and None not in answers
         assert all(answer is not None and answer.startswith(b"%PDF-") for answer in answers)
         assert len(writer.entries()) == 150
 
