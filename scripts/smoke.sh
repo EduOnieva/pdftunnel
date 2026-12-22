@@ -69,7 +69,10 @@ AS_ME="--user $(id -u):$(id -g)"
 MOUNTS="-v $CONFIG/config.yaml:/config/config.yaml:ro -v $CONFIG/site:/config/site:ro -v $CONFIG/routes:/config/routes:ro -v $CONFIG/state:/config/state"
 
 echo "== --version, check-config"
-docker run --rm $AS_ME "$IMAGE" --version
+VERSION="$(grep -m1 '^version = ' "$(dirname "$0")/../pyproject.toml" | sed 's/version = "\(.*\)"/\1/')"
+# A server's own update job reads this line: the program's name, a space, the version
+[ "$(docker run --rm $AS_ME "$IMAGE" --version)" = "pdftunnel $VERSION" ] \
+  || { echo "FAIL: --version does not print 'pdftunnel $VERSION'" >&2; exit 1; }
 CHECK="$(docker run --rm $AS_ME $MOUNTS "$IMAGE" check-config)"
 echo "$CHECK"
 grep -q 'dated-d4t3  \[broken: route.yaml: not valid YAML' <<<"$CHECK" \

@@ -24,6 +24,8 @@ Cloudflare, and Cloudflare serves the visitors, with HTTPS and its cache in fron
   dark look, each with its own logo and icons if you give them, and your own stylesheet with
   your own font and a picture behind the page. No JavaScript, nothing loaded from another
   site.
+- **Open at a time.** Upload a document ahead and choose the day and the time it opens, on
+  your own clock. The public side switches it on by itself; until then it is "not found".
 - **Listed or not.** A document that is not on a list page is reached by its link alone, and
   asks search engines to stay away.
 - **The right headers.** PDFs open in the browser under the name you choose, accents
@@ -40,7 +42,7 @@ Cloudflare, and Cloudflare serves the visitors, with HTTPS and its cache in fron
 <p>
   <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/list-page.png" width="250" alt="A list page on a phone: a logo, a title, three links, and three cards, the first one pinned">
   <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-documents.png" width="250" alt="The panel on a phone: a menu of four tabs, and the documents of one host name, newest first, each with its link, its state, its opens and a button to copy the link">
-  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-new.png" width="250" alt="The panel's form for a new document: title, address, a short description, on the list page or not, and the other settings">
+  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-new.png" width="250" alt="The panel's form for a new document: title, address, a short description, on the list page or not, and when it opens: now, at a time, or not yet">
 </p>
 
 A list page, the panel's documents, and the form for a new one, on a phone. The names and
@@ -229,7 +231,7 @@ Home Assistant.
   `site/`, `state/counters.json` and `panel/`. Back that folder up and the containers are
   disposable. A backup can leave out `routes/.incoming/` and `panel/secret.key`.
 - **Updating.** `docker compose pull && docker compose up -d`. Image tags follow the
-  branches: `latest` is `main`, which moves at releases; `2.2` pins a release and `2` its
+  branches: `latest` is `main`, which moves at releases; `2.3` pins a release and `2` its
   newest; `develop` is the `develop` branch. On Docker Hub (`eduonieva/pdftunnel`) and GHCR
   (`ghcr.io/eduonieva/pdftunnel`), for amd64 and arm64. The release tags are rebuilt every
   Tuesday from the same code, so fixes in the base image arrive with a `pull`, and so does

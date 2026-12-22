@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.3 - 2026-12-22
+
+A 2.2 `/config` folder works unchanged, and there is nothing to do but pull: no new setting,
+no new file, no new mount. Every address that answered before answers after. A document can
+now open by itself at a time, the panel checks an address that is typed, and the secret
+address is gone. One thing the other way round: a document with a start time is reported as
+broken by an older image, so take the time away before going back.
 
 ### Added
 - A start time for a document: `starts_on` in its `route.yaml`, a moment kept in UTC. Until
