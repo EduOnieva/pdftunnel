@@ -20,7 +20,7 @@ from pdftunnel.config.schema import Config, Document
 from pdftunnel.panel.changes import housekeeping
 from pdftunnel.serve.responses import media_type_for
 from pdftunnel.serve.routes import FileMatch, RouteTable
-from pdftunnel.store import DocumentStore, read_document
+from pdftunnel.store import DocumentStore, read_document, utc_now
 from tests.conftest import HOST, OTHER, PDF, write_document
 from tests.panel.conftest import PANEL, csrf_of
 
@@ -32,7 +32,7 @@ def served(paths) -> RouteTable:
     config = Config(hosts=[HOST, OTHER])
     store = DocumentStore(paths.routes_dir)
     store.scan()
-    return RouteTable(paths.routes_dir, config.hosts, store.resolve(config).entries)
+    return RouteTable(paths.routes_dir, config.hosts, store.resolve(config, utc_now()).entries)
 
 
 def document_of(paths, doc_id: str) -> Document:
@@ -1715,3 +1715,118 @@ class TestWhatTheThirdReviewFound:
         assert len(list(paths.incoming_dir.iterdir())) == 1
         await housekeeping(deps, start=True)
         assert list(paths.incoming_dir.iterdir()) == []
+
+
+AHEAD = "2999-01-01T00:00:00Z"
+
+
+class TestATimedDocumentIsKept:
+    """`starts_on` is not in the settings form. Whatever the panel does to a document that
+    waits for its time, the time stays, or the document would open at once."""
+
+    @pytest.fixture
+    def timed(self, paths, deps) -> str:
+        write_pages = {HOST: {"title": "Guides"}}
+        paths.site_dir.mkdir(exist_ok=True)
+        paths.pages_file.write_text(yaml.safe_dump(write_pages))
+        write_document(
+            paths,
+            "timed-t1m3",
+            {
+                "host": HOST,
+                "path": "/timed",
+                "file": "a.pdf",
+                "title": "Timed",
+                "listed": True,
+                "starts_on": AHEAD,
+            },
+            {"a.pdf": PDF},
+        )
+        deps.source.reconfigure()
+        return "timed-t1m3"
+
+    def still_waits(self, paths, doc_id: str) -> bool:
+        document = document_of(paths, doc_id)
+        text = (paths.routes_dir / doc_id / "route.yaml").read_text()
+        return (
+            document.enabled
+            and document.starts_on == datetime(2999, 1, 1, tzinfo=UTC)
+            and f"starts_on: '{AHEAD}'" in text
+            and served(paths).match(HOST, document.path) is None
+        )
+
+    async def test_a_save_of_its_settings(self, signed, deps, paths, timed):
+        form = {"csrf": csrf_of(deps, signed), "title": "New title", "host": HOST}
+        saved = await signed.post(f"/d/{timed}", data={**form, "address": "/timed"})
+        assert saved.status_code == 303 and document_of(paths, timed).title == "New title"
+        assert self.still_waits(paths, timed)
+        moved = await signed.post(f"/d/{timed}", data={**form, "address": "/moved"})
+        assert moved.status_code == 303 and document_of(paths, timed).path == "/moved"
+        assert self.still_waits(paths, timed)
+
+    async def test_a_new_file(self, signed, deps, paths, timed):
+        response = await upload(signed, deps, b"%PDF-v2", "v2.pdf", f"/d/{timed}/file")
+        assert response.status_code == 303 and self.still_waits(paths, timed)
+
+    async def test_the_trash_and_back(self, signed, deps, paths, timed):
+        token = {"csrf": csrf_of(deps, signed)}
+        assert (await signed.post(f"/d/{timed}/delete", data=token)).status_code == 303
+        (entry,) = deps.writer.entries()
+        back = await signed.post(f"/trash/{entry.name}/restore", data=token)
+        assert back.headers["location"] == f"/d/{timed}?m=restored"
+        assert self.still_waits(paths, timed)
+
+    async def test_it_cannot_be_pinned_before_it_is_on_the_page(self, signed, deps, paths, timed):
+        token = {"csrf": csrf_of(deps, signed)}
+        refused = await signed.post(f"/d/{timed}/pin", data=token)
+        assert refused.status_code == 409 and document_of(paths, timed).pinned is None
+        html = (await signed.get(f"/d/{timed}")).text
+        assert f'action="/d/{timed}/pin"' not in html
+        assert self.still_waits(paths, timed)
+
+    async def test_it_holds_its_address_against_a_switch(self, signed, deps, paths, timed):
+        """Another document on its address, made by hand and switched off: it cannot be
+        switched on while this one waits there."""
+        write_document(
+            paths,
+            "rival-r1v4",
+            {"host": HOST, "path": "/timed", "file": "a.pdf", "enabled": False},
+            {"a.pdf": PDF},
+        )
+        deps.source.reconfigure()
+        token = {"csrf": csrf_of(deps, signed)}
+        refused = await signed.post("/d/rival-r1v4/enable", data=token)
+        assert refused.status_code == 409 and "Timed" in refused.text
+        assert not document_of(paths, "rival-r1v4").enabled
+
+    async def test_a_restore_onto_its_address_comes_back_switched_off(
+        self, signed, deps, paths, timed
+    ):
+        write_document(
+            paths, "rival-r1v4", {"host": HOST, "path": "/rival", "file": "a.pdf"}, {"a.pdf": PDF}
+        )
+        deps.source.reconfigure()
+        token = {"csrf": csrf_of(deps, signed)}
+        await signed.post("/d/rival-r1v4/delete", data=token)
+        form = {**token, "title": "Timed", "host": HOST, "address": "/rival"}
+        assert (await signed.post(f"/d/{timed}", data=form)).status_code == 303
+        (entry,) = deps.writer.entries()
+        back = await signed.post(f"/trash/{entry.name}/restore", data=token)
+        assert back.headers["location"] == "/d/rival-r1v4?m=restored_off"
+        assert not document_of(paths, "rival-r1v4").enabled
+        assert self.still_waits(paths, timed)
+
+    async def test_a_timed_one_that_comes_back_switched_off_loses_its_time(
+        self, signed, deps, paths, timed
+    ):
+        token = {"csrf": csrf_of(deps, signed)}
+        await signed.post(f"/d/{timed}/delete", data=token)
+        write_document(
+            paths, "taker-t4k3", {"host": HOST, "path": "/timed", "file": "a.pdf"}, {"a.pdf": PDF}
+        )
+        deps.source.reconfigure()
+        (entry,) = deps.writer.entries()
+        back = await signed.post(f"/trash/{entry.name}/restore", data=token)
+        assert back.headers["location"] == f"/d/{timed}?m=restored_off"
+        document = document_of(paths, timed)
+        assert not document.enabled and document.starts_on is None

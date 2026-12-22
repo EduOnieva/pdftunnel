@@ -106,7 +106,9 @@ whole card is the link to the document; it shows the title, the `description` wh
 one, and a link to the `video` when there is one. A card shows no file size, no date and no
 count.
 
-A document made by hand without `created` counts as the oldest.
+A document made by hand without `created` counts as the oldest. A document that opened at a
+set time (`starts_on`) counts from that moment, not from its upload: it is the newest when
+it opens.
 
 ## Pinned cards
 

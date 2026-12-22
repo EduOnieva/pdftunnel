@@ -58,6 +58,7 @@ def _document(entry: Entry, deps: WebDeps, counts: dict[str, int]) -> dict[str, 
         "path": None,
         "kind": None,
         "enabled": None,
+        "starts_on": None,
         "listed": None,
         "access": None,
         "exists": None,
@@ -73,6 +74,9 @@ def _document(entry: Entry, deps: WebDeps, counts: dict[str, int]) -> dict[str, 
         path=document.path,
         kind="dir" if document.is_dir else "file",
         enabled=document.enabled,
+        starts_on=(
+            document.starts_on.isoformat(timespec="seconds") if document.starts_on else None
+        ),
         listed=document.listed,
         access=document.access,
     )

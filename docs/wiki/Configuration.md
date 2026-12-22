@@ -117,6 +117,7 @@ description: "Valid until June."
 video: https://video.example/watch/abc
 listed: false
 enabled: true
+starts_on: "2027-01-07T08:00:00Z"
 access: false
 created: "2026-12-03T10:12:00Z"
 updated: "2026-12-03T10:12:00Z"
@@ -137,12 +138,20 @@ pinned: "2026-12-06T19:00:00Z"
 | `video` | | An `https://` address, shown as a link on the document's card |
 | `listed` | | `true`: on its host name's list page, and open to search engines. `false` (default): on no page, and its answers carry `X-Robots-Tag: noindex`. A folder document needs `listing: true` as well to be on the list page |
 | `enabled` | | `false`: "not found"; nothing is deleted. Default `true` |
+| `starts_on` | | A moment, kept in UTC: the document is "not found" until then, and opens by itself at the first check after it (at most `RELOAD_SECONDS` later, 2 by default). No key: no waiting. `enabled: false` still means off. It takes what `created` takes; a value that is not a time is a broken document. Since 2.3 |
 | `access` | | `true`: served only with a valid Cloudflare Access token, and sent with `Cache-Control: private, no-store`. Needs the `access:` settings. By hand only |
 | `created`, `updated` | | Written by the panel. A time with or without quotes; a day alone is that day at 00:00 UTC. A hand-made file needs none |
 | `pinned` | | The time at which the document was pinned to the top of its list page; written by the panel's button "Pin to the top". No key: not pinned. Pinned cards come first, the one pinned last on top. The panel allows three per list page; a hand-made file may pin more |
 
 Notes:
 
+- **A document with `starts_on`** is opened by the process that serves, from the file and the
+  host's clock: nothing is written at that moment, and a restart changes nothing. The
+  container's `TZ` plays no part. Until its time it is a switched-off document for every
+  visitor, and it already holds its address: of two documents made by hand on one address,
+  the one without `starts_on` keeps it, then the one with the earlier time, then the id that
+  sorts first. An image older than 2.3 does not know the key and reports such a document as
+  broken.
 - **A name with a dot at its end** (`docs.example.com.`) is the same name written in full. A
   request under it is served like one without the dot, and the dot is dropped where a name is
   written here and in `config.yaml`. The panel is stricter: it answers under one spelling.

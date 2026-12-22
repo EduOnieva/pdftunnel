@@ -174,6 +174,9 @@ class Document(BaseModel):
     video: str | None = Field(None, description="An https:// link on the document's card")
     listed: bool = Field(False, description="On the list page, open to search engines")
     enabled: bool = Field(True, description="false: not found, nothing deleted")
+    starts_on: datetime | None = Field(
+        None, description="Not found until this moment; `enabled: false` still means off"
+    )
     access: bool = Field(False, description="Require a Cloudflare Access login")
     created: datetime | None = None
     updated: datetime | None = None
@@ -241,7 +244,7 @@ class Document(BaseModel):
             return None
         return check_https_url(value)
 
-    @field_validator("created", "updated", "pinned", mode="before")
+    @field_validator("starts_on", "created", "updated", "pinned", mode="before")
     @classmethod
     def utc_time(cls, value: Any) -> datetime | None:
         return _as_utc(value)

@@ -93,6 +93,7 @@ def read_settings(
         # What the form does not hold stays as it is: the switch has its own buttons, and
         # `access` is set by hand only
         data["enabled"] = current.enabled
+        data["starts_on"] = current.starts_on  # a save must not open a document before its time
         data["access"] = current.access
         data["created"] = current.created
         data["pinned"] = current.pinned  # the pin has its own buttons too

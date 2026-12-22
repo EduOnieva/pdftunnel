@@ -4,7 +4,11 @@
 pull the image and start it. Everything new is optional (the
 [changelog](https://github.com/EduOnieva/pdftunnel/blob/main/CHANGELOG.md) has the list). One
 thing the other way round: a `pages.yaml` that uses a key of 2.1 (`logo_dark`, `icon_dark`)
-breaks that host name's page under a 2.0 image, so pull first, then add the keys.
+breaks that host name's page under a 2.0 image, so pull first, then add the keys. The same
+holds for a document with a start time (`starts_on`, 2.3): an older image does not know the
+key and reports that one document as broken, so it is not served there, before its time or
+after. Before going back to an older image, switch such a document on or off in the panel,
+which takes the key out, or take it out by hand.
 
 The rest of this page is the step from 1.x.
 

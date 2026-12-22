@@ -82,7 +82,9 @@ In order:
 3. The path in the browser is exactly the document's `path`; a folder document needs the slash
    at its end.
 4. The document is switched on (`enabled`), and not broken: the log says `routes/<id> is
-   broken: ...` with the reason.
+   broken: ...` with the reason. A document with `starts_on` is "not found" until that
+   moment; `pdftunnel list` shows it as `timed`, and `check-config` says `starts on` with the
+   time in UTC. It opens by the host's clock.
 5. Its folder's name is an id: `price-list-k3f9`, not `price-list`. The log says
    `routes/<name> is not a document` otherwise.
 6. The file is there, the containers' user can read it (`chmod a+r`), and it is not a dotfile.

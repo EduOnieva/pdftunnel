@@ -3,7 +3,8 @@
 A broken document is reported and left out; it never hides another one. Each `route.yaml` is
 read again only when its signature changed, and it counts as changed only when what was read
 is new. What depends on `config.yaml` (the host names, the Access settings) is checked again on
-every `resolve`, without reading a file.
+every `resolve`, without reading a file. So is what depends on the time: a document with
+`starts_on` waits until that moment, and `resolve` is told what time it is.
 """
 
 import logging
@@ -11,6 +12,7 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,13 @@ READABLE_LONGEST = 40
 # folder that is a symbolic link
 _Signature = tuple[int, int, int] | str | None
 _Parsed = Document | str
+_ALWAYS = datetime.min.replace(tzinfo=UTC)
+
+
+def utc_now() -> datetime:
+    """The clock that decides when a timed document starts. The process's own `TZ` plays no
+    part: the moment is kept in UTC and compared in UTC."""
+    return datetime.now(UTC)
 
 
 @dataclass(frozen=True)
@@ -38,15 +47,21 @@ class Entry:
     folder: Path
     document: Document | None  # None when route.yaml could not be read or checked
     problem: str | None = None
+    waiting: bool = False  # switched on, with a `starts_on` that has not come yet
 
     @property
     def broken(self) -> bool:
         return self.problem is not None
 
     @property
-    def served(self) -> bool:
-        """Switched on and not broken: it has its address."""
+    def holds(self) -> bool:
+        """Switched on and not broken: the address is its own, now or from its time on."""
         return self.document is not None and self.problem is None and self.document.enabled
+
+    @property
+    def served(self) -> bool:
+        """Switched on, not broken, and its time has come: it answers at its address."""
+        return self.holds and not self.waiting
 
 
 @dataclass(frozen=True)
@@ -62,6 +77,16 @@ class Documents:
     @property
     def broken(self) -> list[Entry]:
         return [e for e in self.entries if e.broken]
+
+    @property
+    def next_start(self) -> datetime | None:
+        """The earliest moment at which a waiting document starts: when to look again."""
+        times = [
+            e.document.starts_on
+            for e in self.entries
+            if e.waiting and e.document is not None and e.document.starts_on is not None
+        ]
+        return min(times, default=None)
 
     def get(self, doc_id: str) -> Entry | None:
         return next((e for e in self.entries if e.id == doc_id), None)
@@ -180,9 +205,10 @@ class DocumentStore:
         self._seen = seen
         return changed
 
-    def resolve(self, config: Config) -> Documents:
-        """Every document checked against `config`: its host name, the Access settings, and
-        the addresses that switched-on documents compete for."""
+    def resolve(self, config: Config, now: datetime) -> Documents:
+        """Every document checked against `config` and against the time `now`: its host name,
+        the Access settings, whether its `starts_on` has come, and the addresses that
+        switched-on documents compete for."""
         entries: list[Entry] = []
         for doc_id in sorted(self._seen):
             _, parsed = self._seen[doc_id]
@@ -195,11 +221,22 @@ class DocumentStore:
                 problem = f"host: {parsed.host} is not one of hosts: in config.yaml"
             elif parsed.access and not config.access.is_configured:
                 problem = "access: true needs access.team_domain and access.audience in config.yaml"
-            entries.append(Entry(doc_id, folder, parsed, problem))
-        # Only switched-on documents compete for an address; the id that sorts first keeps it
+            waiting = parsed.enabled and parsed.starts_on is not None and parsed.starts_on > now
+            entries.append(Entry(doc_id, folder, parsed, problem, waiting))
+        # Only switched-on documents compete for an address; the id that sorts first keeps it.
+        # One with a `starts_on` comes after every one without, and a later time after an
+        # earlier one, whether the time has come or not: so a document that is being served
+        # never loses its address to one that starts later, and a clash shows before the time
         owners: dict[tuple[str, str], str] = {}
-        for index, entry in enumerate(entries):
-            if not entry.served or entry.document is None:
+
+        def turn(index: int) -> tuple[datetime, str]:
+            document = entries[index].document
+            starts_on = document.starts_on if document is not None else None
+            return (starts_on or _ALWAYS, entries[index].id)
+
+        for index in sorted(range(len(entries)), key=turn):
+            entry = entries[index]
+            if not entry.holds or entry.document is None:
                 continue
             address = (entry.document.host, entry.document.path)
             owner = owners.get(address)
@@ -207,7 +244,11 @@ class DocumentStore:
                 owners[address] = entry.id
             else:
                 entries[index] = Entry(
-                    entry.id, entry.folder, entry.document, f"address already used by {owner}"
+                    entry.id,
+                    entry.folder,
+                    entry.document,
+                    f"address already used by {owner}",
+                    entry.waiting,
                 )
         return Documents(tuple(entries))
 

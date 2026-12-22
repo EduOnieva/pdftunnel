@@ -103,6 +103,7 @@ description: "Valid until June."  # one line under the title on the list page
 video: https://video.example/watch/abc   # a link on the document's card
 listed: false                # true: on the list page, and open to search engines
 enabled: true                # false: "not found", nothing is deleted
+starts_on: "2027-01-07T08:00:00Z"   # optional: "not found" until this moment, then it opens by itself
 access: false                # true: only with a valid Cloudflare Access login
 ```
 

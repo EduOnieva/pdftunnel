@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+- A start time for a document: `starts_on` in its `route.yaml`, a moment kept in UTC. Until
+  then the document is "not found", exactly as a switched-off one, and is on no list page; at
+  the first check after that moment (at most `RELOAD_SECONDS` later, 2 by default) it opens
+  and is on the page. The process that serves does it, from the file and the host's clock:
+  nothing is written, the documents can stay mounted read-only, and no timer or job is needed.
+  A restart changes nothing, and the container's `TZ` plays no part. `enabled: false` still
+  means off. Every key is optional as before: a 2.2 folder works unchanged. An image older
+  than 2.3 does not know the key and reports such a document as broken.
+- A document with a start time holds its address from the day it has one: a document that is
+  being served never loses its address to one that starts later, and a clash shows before
+  the time, not at it.
+- On a list page ordered `newest` or `oldest`, a document that opened at a set time counts
+  from that moment, not from its upload.
+- `pdftunnel list` shows such a document as `timed` until its time, `check-config` says
+  `starts on` with the time, `/api/status` has a field `starts_on` for every document, and
+  the log says when a document's time has come.
+
 ### Removed
 - The secret address. The panel no longer offers "Make a secret address" for a new document,
   nor "New secret address" on a document's page (`POST /d/<id>/secret`), and the command

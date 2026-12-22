@@ -313,7 +313,7 @@ echo "== the panel writes, and the public container serves it"
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run -d --name "$NAME" $AS_ME \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-  $MOUNTS -e TUNNEL_MODE=external -e RELOAD_SECONDS=1 -p 127.0.0.1::8080 \
+  $MOUNTS -e TUNNEL_MODE=external -e RELOAD_SECONDS=1 -e TZ=Europe/Madrid -p 127.0.0.1::8080 \
   "$IMAGE" >/dev/null
 PUBLIC="http://127.0.0.1:$(docker port "$NAME" 8080 | head -1 | sed 's/.*://')"
 public_code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $HOST" "$PUBLIC$1"; }
@@ -321,6 +321,33 @@ for _ in $(seq 1 50); do
   [ "$(public_code /healthz)" = 200 ] && break
   sleep 0.2
 done
+
+echo "== a timed document opens by itself: read-only documents, a named time zone, nothing written"
+STARTS_ON="$(date -u -d '+6 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+document timed-t1m3 "host: $LIST" "path: /timed-guide" "file: t.pdf" "title: The timed guide" "listed: true" "starts_on: \"$STARTS_ON\""
+printf '%%PDF-1.4\n%%%%EOF\n' > "$CONFIG/routes/timed-t1m3/t.pdf"
+chmod -R a+rX "$CONFIG/routes/timed-t1m3"
+BEFORE="$(cksum "$CONFIG/routes/timed-t1m3/route.yaml"; stat -c '%Y %Z' "$CONFIG/routes/timed-t1m3/route.yaml")"
+list_code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $LIST" "$PUBLIC$1"; }
+sleep 2.5  # two checks of the watcher: it has seen the document, and its time has not come
+[ "$(list_code /timed-guide)" = 404 ] || fail "a timed document answers before its time ($STARTS_ON)"
+curl -s -D - -o /dev/null -H "Host: $LIST" "$PUBLIC/timed-guide" | grep -qi '^cache-control: no-store' \
+  || fail "the answer before its time may be kept by a cache"
+curl -s -H "Host: $LIST" "$PUBLIC/" | grep -q 'The timed guide' && fail "a timed document is on the list page before its time"
+logged 'routes/timed-t1m3 is not a document' && fail "the timed document was not read"
+for _ in $(seq 1 60); do  # its time, and at most two seconds more
+  [ "$(list_code /timed-guide)" = 200 ] && break
+  sleep 0.2
+done
+[ "$(list_code /timed-guide)" = 200 ] || fail "a timed document did not open at its time ($STARTS_ON, now $(date -u +%H:%M:%S))"
+[ "$(date -u +%s)" -ge "$(date -u -d "$STARTS_ON" +%s)" ] || fail "it opened before its time"
+[ "$(date -u +%s)" -le "$(( $(date -u -d "$STARTS_ON" +%s) + 4 ))" ] || fail "it opened more than four seconds late"
+curl -s -H "Host: $LIST" "$PUBLIC/" | grep -q 'The timed guide' || fail "a timed document is not on the list page at its time"
+logged "routes/timed-t1m3 is switched on: its time has come (starts_on $STARTS_ON)" || fail "no line for the start"
+[ "$BEFORE" = "$(cksum "$CONFIG/routes/timed-t1m3/route.yaml"; stat -c '%Y %Z' "$CONFIG/routes/timed-t1m3/route.yaml")" ] \
+  || fail "the route.yaml of the timed document was touched"
+STATUS_LINE="$(docker exec "$NAME" pdftunnel list | grep '^timed-t1m3')"
+grep -q ' on ' <<<"$STATUS_LINE" || fail "list does not say the timed document is on: $STATUS_LINE"
 TOKEN="$(panel -H "Cookie: $COOKIE" "$BASE/new" | grep -o 'name="csrf" value="[^"]*"' | head -1 | sed 's/.*value="//; s/"$//')"
 [ -n "$TOKEN" ] || panel_fail "no csrf token on the upload form"
 signed() { panel -H "Cookie: $COOKIE" "$@"; }

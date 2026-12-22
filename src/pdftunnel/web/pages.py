@@ -136,8 +136,10 @@ def card_entries(documents: Documents, routes: RouteTable, host: str, page: Page
         return (entry.document.label.casefold() if entry.document else "", entry.id)
 
     def by_time(entry: Entry) -> float:
-        created = entry.document.created if entry.document else None
-        return created.timestamp() if created else float("-inf")  # none: the oldest
+        # A document that opened at a set time is new from that moment, not from its upload
+        document = entry.document
+        times = [t for t in (document.created, document.starts_on) if t] if document else []
+        return max(times).timestamp() if times else float("-inf")  # none: the oldest
 
     shown.sort(key=by_title)  # also how documents that tie follow each other
     pinned = [entry for entry in shown if entry.document and entry.document.pinned]

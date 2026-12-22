@@ -45,7 +45,7 @@ from pdftunnel.panel import admin_refusals, run_admin
 from pdftunnel.panel.password import hash_password
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable, request_host, site_picture
-from pdftunnel.store import Documents, DocumentStore, Entry
+from pdftunnel.store import Documents, DocumentStore, Entry, utc_now
 from pdftunnel.web.pages import card_entries, list_page_html
 
 EXIT_FAILED = 1  # a command that began its work and could not finish it
@@ -204,7 +204,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _read_documents(paths: ConfigPaths, config: Config) -> tuple[Documents, RouteTable]:
     store = DocumentStore(paths.routes_dir)
     store.scan()
-    documents = store.resolve(config)
+    documents = store.resolve(config, utc_now())
     return documents, RouteTable(paths.routes_dir, config.hosts, documents.entries)
 
 
@@ -221,6 +221,8 @@ def _flags(entry: Entry, table: RouteTable) -> list[str]:
         )
         if on
     ]
+    if entry.waiting and document.starts_on is not None:
+        flags.append(f"starts on {document.starts_on:%Y-%m-%dT%H:%M:%SZ}")
     if document.is_dir:
         if table.folder_for(entry) is None:
             flags.append("folder missing")
@@ -392,6 +394,8 @@ def list_documents(paths: ConfigPaths, config: Config) -> int:
         document = entry.document
         if entry.broken:
             state = "broken"
+        elif entry.waiting:
+            state = "timed"
         else:
             state = "on" if document is not None and document.enabled else "off"
         rows.append(

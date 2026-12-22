@@ -25,7 +25,7 @@ from pdftunnel.panel.password import PasswordChecker, Verdict
 from pdftunnel.panel.session import Session, Sessions, language_cookie, session_cookie
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable
-from pdftunnel.store import Documents, Entry
+from pdftunnel.store import Documents, Entry, utc_now
 from pdftunnel.web.middleware import AddressRule, client_ip
 from pdftunnel.web.pages import encoded_address, human_size
 
@@ -76,6 +76,8 @@ class PanelDeps:
     changes: asyncio.Lock = field(default_factory=asyncio.Lock)
     # How long the body of a POST may stay away before its request ends (the guard says how)
     body_seconds: float = BODY_SECONDS
+    # The clock that says whether a document's `starts_on` has come
+    now: Callable[[], datetime] = utc_now
 
 
 def _language(request: Request, deps: PanelDeps) -> tuple[Language, bool]:
@@ -142,14 +144,14 @@ def host_choices(deps: PanelDeps) -> list[dict[str, Any]]:
 
 
 def on_list_page(deps: PanelDeps, entry: Entry) -> bool:
-    """Whether the document has a place on a list page: listed, switched on, not broken, and
-    its host name has a page. Only such a document can be pinned, and only its pin counts."""
+    """Whether the document has a place on a list page: listed, switched on with its time
+    come, not broken, and its host name has a page. Only such a document can be pinned, and
+    only its pin counts."""
     document = entry.document
     return (
         document is not None
-        and not entry.broken
+        and entry.served
         and document.listed
-        and document.enabled
         and deps.source.page(document.host) is not None
     )
 

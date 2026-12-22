@@ -63,6 +63,7 @@ async def test_status_with_bearer(client, deps, paths):
         "path": "/",
         "kind": "file",
         "enabled": True,
+        "starts_on": None,
         "listed": True,
         "access": False,
         "exists": True,

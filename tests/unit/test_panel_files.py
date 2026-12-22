@@ -16,7 +16,7 @@ from pdftunnel.panel.files import (
     document_data,
 )
 from pdftunnel.serve.routes import FileMatch, RouteTable
-from pdftunnel.store import ID_PATTERN, DocumentStore, read_document
+from pdftunnel.store import ID_PATTERN, DocumentStore, read_document, utc_now
 from tests.conftest import HOST, OTHER, PDF
 
 CONFIG = Config(hosts=[HOST, OTHER])
@@ -48,7 +48,7 @@ def mode(path) -> int:
 def table(paths) -> RouteTable:
     store = DocumentStore(paths.routes_dir)
     store.scan()
-    return RouteTable(paths.routes_dir, CONFIG.hosts, store.resolve(CONFIG).entries)
+    return RouteTable(paths.routes_dir, CONFIG.hosts, store.resolve(CONFIG, utc_now()).entries)
 
 
 def new_document(**fields) -> Document:
@@ -160,6 +160,25 @@ class TestRouteYaml:
         text = yaml.safe_dump(document_data(pinned), sort_keys=False, allow_unicode=True)
         assert text.endswith("pinned: '2026-12-03T10:12:00Z'\n")  # the last key, like `created`
         assert Document.model_validate(yaml.safe_load(text)) == pinned
+
+    def test_a_start_time_is_written_after_the_switch(self):
+        moment = datetime(2027, 1, 7, 8, 0, 0, tzinfo=UTC)
+        document = new_document(starts_on=moment)
+        data = document_data(document)
+        assert list(data)[list(data).index("enabled") + 1] == "starts_on"
+        text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+        assert "starts_on: '2027-01-07T08:00:00Z'" in text
+        assert Document.model_validate(yaml.safe_load(text)) == document
+
+    def test_every_field_of_the_model_is_written(self):
+        """A key that the writer does not know would be dropped at the next save, without a
+        word: for `starts_on` that would open a document before its time."""
+        moment = datetime(2027, 1, 7, 8, 0, 0, tzinfo=UTC)
+        times = {"starts_on": moment, "created": moment, "updated": moment, "pinned": moment}
+        file = new_document(filename="n.pdf", description="d", video="https://v.example/x", **times)
+        folder = Document(host=HOST, path="/docs/", dir="files", listing=True)
+        written = set(document_data(file)) | set(document_data(folder))
+        assert written == set(Document.model_fields)
 
     def test_a_folder_document_keeps_its_folder_and_listing(self):
         document = Document(host=HOST, path="/docs/", dir="files", listing=True)
@@ -310,7 +329,7 @@ class TestTrash:
         writer.delete("download-a1b2", keep=True)
         store = DocumentStore(paths.routes_dir)
         store.scan()
-        assert store.resolve(CONFIG).get("download-a1b2") is None
+        assert store.resolve(CONFIG, utc_now()).get("download-a1b2") is None
         assert table(paths).match(HOST, "/download") is None
 
     def test_a_taken_name_moves_one_second_on(self, writer, paths):

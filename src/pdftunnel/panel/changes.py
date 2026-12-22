@@ -65,12 +65,15 @@ def _fresh(deps: PanelDeps) -> Documents:
     """`routes/` as it is on disk now."""
     store = DocumentStore(deps.paths.routes_dir)
     store.scan()
-    return store.resolve(deps.source.config)
+    return store.resolve(deps.source.config, deps.now())
 
 
 def _holder(documents: Documents, host: str, path: str, but: str | None) -> Entry | None:
-    """The switched-on document that has this address, other than `but`."""
-    for entry in documents.served:
+    """The switched-on document that has this address, other than `but`. One that waits for
+    its `starts_on` holds its address too: nothing else may be switched on there meanwhile."""
+    for entry in documents.entries:
+        if not entry.holds:
+            continue
         document = entry.document
         if (
             entry.id != but

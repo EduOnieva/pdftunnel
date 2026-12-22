@@ -49,6 +49,7 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
       "path": "/",
       "kind": "file",
       "enabled": true,
+      "starts_on": null,
       "listed": true,
       "access": false,
       "exists": true,
@@ -63,6 +64,7 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
       "path": "/docs/",
       "kind": "dir",
       "enabled": true,
+      "starts_on": null,
       "listed": true,
       "access": false,
       "exists": true,
@@ -78,6 +80,7 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
       "path": null,
       "kind": null,
       "enabled": null,
+      "starts_on": null,
       "listed": null,
       "access": null,
       "exists": null,
@@ -90,6 +93,8 @@ curl -H "Authorization: Bearer $API_TOKEN" https://docs.example.com/api/status
 }
 ```
 
+- `starts_on` (since 2.3) is the moment a document opens by itself, or `null`. Until that
+  moment the document is "not found" although `enabled` is `true`.
 - `tunnel.restarts` counts cloudflared restarts since the container started;
   `last_exit_code` and `last_error` describe the latest exit. With `TUNNEL_MODE=external`,
   `mode` and `state` are both `external` and the other fields of `tunnel` are `null`.

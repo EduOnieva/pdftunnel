@@ -53,6 +53,7 @@ _KEYS = (
     "video",
     "listed",
     "enabled",
+    "starts_on",
     "access",
     "created",
     "updated",
@@ -98,7 +99,7 @@ def stored_as_pdf(name: str | None) -> bool:
 def document_data(document: Document) -> dict[str, Any]:
     """A document as the panel writes it: the keys in their order, times in UTC with seconds."""
     data = document.model_dump(mode="json", exclude_none=True)
-    for name in ("created", "updated", "pinned"):
+    for name in ("starts_on", "created", "updated", "pinned"):
         moment = getattr(document, name)
         if moment is not None:
             data[name] = moment.astimezone(UTC).strftime(_TIME)
@@ -309,7 +310,7 @@ class Writer:
         if switch_off:
             parsed = read_document(source)
             if isinstance(parsed, Document):
-                off = parsed.model_copy(update={"enabled": False})
+                off = parsed.model_copy(update={"enabled": False, "starts_on": None})
                 _write_yaml(source / ROUTE_FILE, document_data(off))
         source.rename(target)
         _fsync(self.routes)

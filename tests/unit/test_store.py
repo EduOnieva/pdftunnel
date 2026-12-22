@@ -4,7 +4,7 @@ import os
 import pytest
 
 from pdftunnel.config.schema import AccessConfig, Config
-from pdftunnel.store import ID_PATTERN, Documents, DocumentStore, read_document
+from pdftunnel.store import ID_PATTERN, Documents, DocumentStore, read_document, utc_now
 from tests.conftest import (
     HOST,
     OTHER,
@@ -22,7 +22,7 @@ GOOD = f"host: {HOST}\npath: /good\nfile: a.pdf\n"
 def resolve(paths, config: Config = CONFIG) -> Documents:
     store = DocumentStore(paths.routes_dir)
     store.scan()
-    return store.resolve(config)
+    return store.resolve(config, utc_now())
 
 
 @pytest.mark.parametrize(
@@ -77,7 +77,7 @@ def test_ignored_folders_and_files(paths, caplog):
         store.scan()
         os.utime(paths.routes_dir / "catalogue")
         store.scan()
-    documents = store.resolve(CONFIG)
+    documents = store.resolve(CONFIG, utc_now())
     ids = {e.id for e in documents.entries}
     assert not ids & {".incoming", ".trash", ".hidden-abcd", "catalogue", "Upper-ABCD", "a_link"}
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
@@ -231,14 +231,14 @@ def test_document_folder_that_is_a_link_is_broken(paths, tmp_path):
 def test_missing_routes_folder_is_no_documents(tmp_path):
     store = DocumentStore(tmp_path / "nowhere")
     assert not store.scan()
-    assert store.resolve(CONFIG).entries == ()
+    assert store.resolve(CONFIG, utc_now()).entries == ()
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
 def test_unreadable_routes_folder_keeps_the_documents(paths, caplog):
     store = DocumentStore(paths.routes_dir)
     store.scan()
-    before = store.resolve(CONFIG)
+    before = store.resolve(CONFIG, utc_now())
     paths.routes_dir.chmod(0)
     try:
         with caplog.at_level(logging.WARNING):
@@ -246,7 +246,7 @@ def test_unreadable_routes_folder_keeps_the_documents(paths, caplog):
             assert not store.scan()
     finally:
         paths.routes_dir.chmod(0o755)
-    assert store.resolve(CONFIG) == before
+    assert store.resolve(CONFIG, utc_now()) == before
     assert caplog.text.count("Cannot read") == 1
     assert not store.scan()  # readable again, nothing changed
 
@@ -264,23 +264,26 @@ class TestScan:
             paths, "new-n3w1", {"host": HOST, "path": "/new", "file": "a.pdf"}, {"a.pdf": PDF}
         )
         assert store.scan()
-        assert get_entry(store.resolve(CONFIG), "new-n3w1").served
+        assert get_entry(store.resolve(CONFIG, utc_now()), "new-n3w1").served
         _rewrite(folder, f"host: {HOST}\npath: /new\nfile: a.pdf\nenabled: false\n")
         assert store.scan()
-        assert not get_entry(store.resolve(CONFIG), "new-n3w1").served
+        assert not get_entry(store.resolve(CONFIG, utc_now()), "new-n3w1").served
         _rewrite(folder, "host: [")
         assert store.scan()
-        assert get_entry(store.resolve(CONFIG), "new-n3w1").broken
+        assert get_entry(store.resolve(CONFIG, utc_now()), "new-n3w1").broken
         _rewrite(folder, f"host: {HOST}\npath: /new\nfile: a.pdf\n")
         assert store.scan()
-        assert get_entry(store.resolve(CONFIG), "new-n3w1").served
+        assert get_entry(store.resolve(CONFIG, utc_now()), "new-n3w1").served
         (folder / "route.yaml").unlink()
         assert store.scan()
-        assert get_entry(store.resolve(CONFIG), "new-n3w1").problem == "no route.yaml in the folder"
+        assert (
+            get_entry(store.resolve(CONFIG, utc_now()), "new-n3w1").problem
+            == "no route.yaml in the folder"
+        )
         (folder / "a.pdf").unlink()
         folder.rmdir()
         assert store.scan()
-        assert store.resolve(CONFIG).get("new-n3w1") is None
+        assert store.resolve(CONFIG, utc_now()).get("new-n3w1") is None
 
     @pytest.mark.parametrize("in_place", [False, True])
     def test_replaced_by_a_file_of_the_same_time_and_size(self, paths, in_place):
@@ -291,12 +294,12 @@ class TestScan:
         )
         store = DocumentStore(paths.routes_dir)
         store.scan()
-        before = get_entry(store.resolve(CONFIG), "same-s4m3").document
+        before = get_entry(store.resolve(CONFIG, utc_now()), "same-s4m3").document
         assert before is not None and before.path == "/one"
         text = (folder / "route.yaml").read_text(encoding="utf-8").replace("/one", "/two")
         replace_keeping_time_and_size(folder / "route.yaml", text, in_place=in_place)
         assert store.scan()
-        after = get_entry(store.resolve(CONFIG), "same-s4m3").document
+        after = get_entry(store.resolve(CONFIG, utc_now()), "same-s4m3").document
         assert after is not None and after.path == "/two"
         assert not store.scan()
 
@@ -305,7 +308,7 @@ class TestScan:
         again, and with nothing new in it there is nothing to reload or to say."""
         store = DocumentStore(paths.routes_dir)
         store.scan()
-        before = store.resolve(CONFIG)
+        before = store.resolve(CONFIG, utc_now())
         read: list[str] = []
         original = read_document
 
@@ -316,7 +319,7 @@ class TestScan:
         monkeypatch.setattr("pdftunnel.store.read_document", spy)
         touch_change_time(paths.routes_dir / "secret-x9y8" / "route.yaml")
         assert not store.scan()
-        assert read == ["secret-x9y8"] and store.resolve(CONFIG) == before
+        assert read == ["secret-x9y8"] and store.resolve(CONFIG, utc_now()) == before
         assert not store.scan() and read == ["secret-x9y8"]  # and not once more
         # A broken one that is touched stays the same broken one
         folder = write_document(paths, "broken-b4d1", "host: [")
@@ -345,15 +348,15 @@ def test_report_once_and_when_the_problem_changes(paths, caplog):
     folder = write_document(paths, "broken-b4d1", "host: [")
     with caplog.at_level(logging.INFO):
         store.scan()
-        store.report(store.resolve(CONFIG))
-        store.report(store.resolve(CONFIG))
+        store.report(store.resolve(CONFIG, utc_now()))
+        store.report(store.resolve(CONFIG, utc_now()))
         _rewrite(folder, f"host: {HOST}\npath: nope\nfile: a.pdf\n")
         store.scan()
-        store.report(store.resolve(CONFIG))
+        store.report(store.resolve(CONFIG, utc_now()))
         _rewrite(folder, f"host: {HOST}\npath: /fixed\nfile: a.pdf\n")
         store.scan()
-        store.report(store.resolve(CONFIG))
-        store.report(store.resolve(CONFIG))
+        store.report(store.resolve(CONFIG, utc_now()))
+        store.report(store.resolve(CONFIG, utc_now()))
     lines = [r.getMessage() for r in caplog.records if "broken-b4d1" in r.getMessage()]
     assert len(lines) == 3
     assert "not valid YAML" in lines[0] and "must start with /" in lines[1]
@@ -369,7 +372,7 @@ def test_a_file_yaml_cannot_load_breaks_one_document_and_the_scan_goes_on(paths)
         paths, "later-l4t3", {"host": HOST, "path": "/later", "file": "a.pdf"}, {"a.pdf": PDF}
     )
     assert store.scan()  # the scan still works: what comes later is seen
-    documents = store.resolve(CONFIG)
+    documents = store.resolve(CONFIG, utc_now())
     assert get_entry(documents, "dated-d4t3").broken
     assert get_entry(documents, "later-l4t3").served
     assert get_entry(documents, "catalogue-k3f9").served

@@ -1,5 +1,6 @@
 """Fakes for the web layer's protocols."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ from pdftunnel.config.pages import Page, SitePages
 from pdftunnel.config.schema import Config
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable, site_picture
-from pdftunnel.store import Documents, DocumentStore
+from pdftunnel.store import Documents, DocumentStore, utc_now
 from pdftunnel.tunnel import TunnelState, TunnelStatus
 from pdftunnel.web.middleware import AddressRule
 
@@ -36,8 +37,13 @@ class FakeSource:
     """The real store and table over the test folder, rebuilt on demand."""
 
     def __init__(
-        self, paths: ConfigPaths, config: Config, verifier: AccessVerifier | None = None
+        self,
+        paths: ConfigPaths,
+        config: Config,
+        verifier: AccessVerifier | None = None,
+        now: Callable[[], datetime] = utc_now,
     ) -> None:
+        self.now = now
         self.paths = paths
         self.verifier = verifier
         self.config_error: str | None = None
@@ -52,7 +58,7 @@ class FakeSource:
             self.config = config
         store = DocumentStore(self.paths.routes_dir)
         store.scan()
-        self.documents = store.resolve(self.config)
+        self.documents = store.resolve(self.config, self.now())
         self.routes = RouteTable(self.paths.routes_dir, self.config.hosts, self.documents.entries)
         self.pages = SitePages(self.paths.pages_file, self.paths.site_dir, site_picture)
         self.pages.load(self.config)

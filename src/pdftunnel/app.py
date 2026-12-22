@@ -6,6 +6,7 @@ import logging
 import signal
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import uvicorn
@@ -17,7 +18,7 @@ from pdftunnel.config.env import TunnelMode
 from pdftunnel.config.pages import Page, SitePages
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import Counters, RouteTable, site_picture
-from pdftunnel.store import Documents, DocumentStore
+from pdftunnel.store import Documents, DocumentStore, utc_now
 from pdftunnel.tunnel import ExternalTunnel, TunnelSupervisor
 from pdftunnel.web import create_app
 from pdftunnel.web.middleware import AddressRule
@@ -54,10 +55,20 @@ def reload_once(steps: Sequence[Step], failures: dict[str, str]) -> None:
 class LiveState:
     """The configuration and the documents in use, swapped as a whole when something changes."""
 
-    def __init__(self, paths: ConfigPaths, config: Config, store: DocumentStore) -> None:
+    def __init__(
+        self,
+        paths: ConfigPaths,
+        config: Config,
+        store: DocumentStore,
+        now: Callable[[], datetime] = utc_now,
+    ) -> None:
         self._paths = paths
         self._store = store
         self._config = config
+        self._now = now
+        # When the first waiting document starts: nothing on disk changes at that moment, so
+        # the watcher asks the clock at every check
+        self._next_start: datetime | None = None
         self._verifier = self._build_verifier(config)
         self._error: str | None = None
         store.scan()
@@ -72,9 +83,18 @@ class LiveState:
         return AccessVerifier(config.access) if config.access.is_configured else None
 
     def _rebuild(self) -> None:
-        documents = self._store.resolve(self._config)
+        waited = {entry.id for entry in self._documents.entries if entry.waiting}
+        documents = self._store.resolve(self._config, self._now())
         self._store.report(documents)
+        for entry in documents.entries:
+            if entry.id in waited and entry.served and entry.document is not None:
+                log.info(
+                    "routes/%s is switched on: its time has come (starts_on %s)",
+                    entry.id,
+                    f"{entry.document.starts_on:%Y-%m-%dT%H:%M:%SZ}",
+                )
         self._documents = documents
+        self._next_start = documents.next_start
         self._routes = RouteTable(self._paths.routes_dir, self._config.hosts, documents.entries)
 
     def update(self, config: Config) -> None:
@@ -90,8 +110,12 @@ class LiveState:
             self._pages.recheck(config)
 
     def poll_documents(self) -> bool:
-        """Look at routes/ and take what changed. Returns whether anything did."""
-        if not self._store.scan():
+        """Look at routes/ and take what changed, and what a time that has come changes: a
+        document with `starts_on` opens here, at the first check after its moment, with no
+        file touched. Returns whether anything changed."""
+        changed = self._store.scan()
+        due = self._next_start is not None and self._now() >= self._next_start
+        if not changed and not due:
             return False
         self._rebuild()
         log.info("Documents reloaded: %s", self._documents.summary())

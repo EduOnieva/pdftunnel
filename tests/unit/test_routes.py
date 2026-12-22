@@ -13,7 +13,7 @@ from pdftunnel.serve.routes import (
     site_font,
     site_picture,
 )
-from pdftunnel.store import DocumentStore
+from pdftunnel.store import DocumentStore, utc_now
 from tests.conftest import HOST, OTHER, PDF, get_entry, write_document
 
 CONFIG = Config(hosts=[HOST, OTHER], access=AccessConfig(team_domain="t", audience="aud"))
@@ -22,13 +22,13 @@ CONFIG = Config(hosts=[HOST, OTHER], access=AccessConfig(team_domain="t", audien
 def build(paths, config: Config = CONFIG) -> RouteTable:
     store = DocumentStore(paths.routes_dir)
     store.scan()
-    return RouteTable(paths.routes_dir, config.hosts, store.resolve(config).entries)
+    return RouteTable(paths.routes_dir, config.hosts, store.resolve(config, utc_now()).entries)
 
 
 def entry_of(paths, doc_id: str):
     store = DocumentStore(paths.routes_dir)
     store.scan()
-    return get_entry(store.resolve(CONFIG), doc_id)
+    return get_entry(store.resolve(CONFIG, utc_now()), doc_id)
 
 
 @pytest.fixture
@@ -497,7 +497,7 @@ def test_no_hosts_matches_nothing(paths):
 def test_file_for_and_folder_for(table, paths):
     store = DocumentStore(paths.routes_dir)
     store.scan()
-    documents = store.resolve(CONFIG)
+    documents = store.resolve(CONFIG, utc_now())
     assert table.file_for(documents.get("catalogue-k3f9")) is not None
     assert table.file_for(documents.get("missing-m1ss")) is None
     assert table.file_for(documents.get("docs-d0c5")) is None

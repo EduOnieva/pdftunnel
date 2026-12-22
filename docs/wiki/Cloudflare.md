@@ -84,6 +84,14 @@ What it costs:
 `max_age: 0` sends `no-cache`: Cloudflare then asks the container at every visit, with a
 small `304` answer when the file has not changed.
 
+**A document with a start time** needs nothing here. Until its moment its address answers
+"not found" with `no-store`, which Cloudflare never keeps, and the list page is sent with
+`no-cache`, which Cloudflare asks for again at every visit. So at its moment the document
+opens and is on the page at once. The one way to spoil it is a rule that does not listen to
+those headers: the Edge TTL choice "Ignore cache-control header and use this TTL", or a
+"Status Code TTL" for `404`. (Cloudflare's pages on Cache-Control and on the settings of a
+Cache Rule, read on 22 December 2026.)
+
 One sentence on the query string: Cloudflare stores a copy per query string
 (`/price-list?x=1`, `?x=2`, ...) unless the rule's cache key ignores it, if your plan offers
 that setting.

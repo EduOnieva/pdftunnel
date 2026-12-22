@@ -13,7 +13,7 @@ from pdftunnel.config.pages import SitePages
 from pdftunnel.migrate import HalfDoneError, MigrateError, carry_out, make_plan
 from pdftunnel.paths import ConfigPaths
 from pdftunnel.serve import FileMatch, ListingMatch, RouteTable, site_picture
-from pdftunnel.store import DocumentStore, readable_part
+from pdftunnel.store import DocumentStore, readable_part, utc_now
 from tests.conftest import PDF
 
 pytestmark = pytest.mark.usefixtures("clean_env", "restore_logging")
@@ -176,7 +176,7 @@ def test_the_migrated_folder_is_a_working_2_0_folder(old):
     assert (old.config_dir / "config.v1.yaml").read_text() == V1_CONFIG
     store = DocumentStore(old.routes_dir)
     store.scan()
-    documents = store.resolve(config)
+    documents = store.resolve(config, utc_now())
     assert documents.broken == []
     table = RouteTable(old.routes_dir, config.hosts, documents.entries)
     root = table.match(HOST, "/")
