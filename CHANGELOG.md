@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.5 - 2026-12-22
 
 A 2.4 `/config` folder works unchanged. Two changes to the panel's forms; nothing changes in
 what a visitor is sent for a document that is there.
