@@ -386,6 +386,31 @@ for _ in $(seq 1 25); do
   sleep 0.2
 done
 [ "$(public_code /smoke-upload)" = 200 ] || panel_fail "a restored document is not served"
+
+echo "== a timed upload: the zone name a browser sends, known to the image"
+# Chrome says Asia/Calcutta for India, a name of old that many systems no longer list. The
+# image must know it, or a person there could not set a time at all
+TOMORROW="$(date -u -d '+2 days' +%F)"
+TIMED="$(signed -D - -o /dev/null -F "csrf=$TOKEN" -F 'title=Smoke timed' -F "host=$HOST" -F address=/smoke-timed \
+  -F start_mode=timed -F "start_day=$TOMORROW" -F start_time=09:30 -F zone=Asia/Calcutta -F "file=@$WORK/first.pdf" "$BASE/new")"
+grep -qi '^HTTP/1.1 303' <<<"$TIMED" || panel_fail "the timed upload: $TIMED"
+TIMED_DOC="$(grep -i '^location:' <<<"$TIMED" | sed 's|.*/d/||; s/?.*//' | tr -d '\r')"
+grep -q "^starts_on: '${TOMORROW}T04:00:00Z'\$" "$CONFIG/routes/$TIMED_DOC/route.yaml" \
+  || panel_fail "09:30 in India is not 04:00 UTC: $(cat "$CONFIG/routes/$TIMED_DOC/route.yaml")"
+sleep 2.5
+[ "$(public_code /smoke-timed)" = 404 ] || panel_fail "a timed upload is served before its time"
+signed "$BASE/d/$TIMED_DOC" | grep -q "<time datetime=\"${TOMORROW}T04:00:00Z\" data-local>" || panel_fail "the page does not carry the time"
+status="$(signed -o /dev/null -w '%{http_code}' -F "csrf=$TOKEN" -F 'title=No zone' -F "host=$HOST" -F address=/smoke-no-zone \
+  -F start_mode=timed -F "start_day=$TOMORROW" -F start_time=09:30 -F "file=@$WORK/first.pdf" "$BASE/new")"
+[ "$status" = 400 ] || panel_fail "a time without a zone returned $status"
+status="$(signed -o /dev/null -w '%{http_code}' -d "csrf=$TOKEN" "$BASE/d/$TIMED_DOC/enable")"
+[ "$status" = 303 ] || panel_fail "switching a timed document on returned $status"
+for _ in $(seq 1 25); do
+  [ "$(public_code /smoke-timed)" = 200 ] && break
+  sleep 0.2
+done
+[ "$(public_code /smoke-timed)" = 200 ] || panel_fail "a timed document that was switched on now is not served"
+grep -q 'starts_on' "$CONFIG/routes/$TIMED_DOC/route.yaml" && panel_fail "the time stayed after it was switched on"
 [ -z "$(ls -A "$CONFIG/routes/.incoming")" ] || panel_fail "something was left in routes/.incoming"
 [ "$(stat -c '%a' "$CONFIG/routes/$DOC/route.yaml")" = 644 ] || panel_fail "the mode of route.yaml"
 docker stop -t 15 "$NAME" >/dev/null

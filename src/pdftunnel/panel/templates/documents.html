@@ -17,6 +17,9 @@
       {% if row.link %}
       <span class="link">{{ row.link }}</span>
       {% endif %}
+      {% if row.starts_on %}
+      <span class="start">{{ words["panel.start.at"] }} <time datetime="{{ row.starts_on }}" data-local>{{ row.starts_text }}</time></span>
+      {% endif %}
       {% if row.problem %}
       <span class="problem">{{ row.problem }}</span>
       {% endif %}

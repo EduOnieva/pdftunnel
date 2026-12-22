@@ -16,10 +16,19 @@
     {% if pinned %}<span class="state">{{ words["panel.pinned"] }}</span>{% endif %}
     <span class="count">{{ words["panel.opens"] }}: <strong>{{ opens }}</strong></span>
   </p>
-  {% if switchable %}
-  <form method="post" action="/d/{{ id }}/{{ "disable" if enabled else "enable" }}">
+  {% if starts_on %}
+  <p>{{ words["panel.start.at"] }} <strong><time datetime="{{ starts_on }}" data-local>{{ starts_text }}</time></strong></p>
+  {% endif %}
+  {% if switchable and state != "on" %}
+  <form method="post" action="/d/{{ id }}/enable">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit">{{ words["panel.disable.submit" if enabled else "panel.enable.submit"] }}</button>
+    <button type="submit">{{ words["panel.enable.now" if state == "timed" else "panel.enable.submit"] }}</button>
+  </form>
+  {% endif %}
+  {% if switchable and state != "off" %}
+  <form method="post" action="/d/{{ id }}/disable">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">{{ words["panel.disable.submit"] }}</button>
   </form>
   {% endif %}
   {% if pinned %}
@@ -35,6 +44,16 @@
   {% endif %}
   <p class="small">{{ meaning }}</p>
 </section>
+{% if timeable %}
+{# Shown by the small script: the time is read in the browser's time zone, which only it knows #}
+<form method="post" action="/d/{{ id }}/start" class="card" data-needs-zone hidden>
+  <h2>{{ words["panel.start.title"] }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {{ settings.start_fields(start.day, start.time) }}
+  {{ settings.problem("start") }}
+  <button type="submit">{{ words["panel.start.change" if state == "timed" else "panel.start.submit"] }}</button>
+</form>
+{% endif %}
 {% if editable %}
 <form method="post" action="/d/{{ id }}" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">

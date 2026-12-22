@@ -24,6 +24,7 @@ ACTIONS = (
     "replace",
     "enable",
     "disable",
+    "schedule",
     "delete",
     "restore",
     "purge",

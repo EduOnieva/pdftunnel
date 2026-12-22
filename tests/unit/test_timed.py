@@ -190,6 +190,18 @@ class TestTheWatcher:
         clock.now = START + timedelta(hours=1)
         assert not state.poll_documents()
 
+    def test_switched_on_by_hand_before_its_time(self, paths, caplog):
+        """The panel takes the time away and the document opens: there is no time to name.
+        The first code of this line failed here, and with it the panel's request."""
+        timed(paths)
+        state = self.live(paths, Clock(START - SECOND))
+        route = paths.routes_dir / "timed-t1m3" / "route.yaml"
+        route.write_text(f"host: {HOST}\npath: /timed\nfile: a.pdf\nenabled: true\n")
+        with caplog.at_level(logging.INFO):
+            assert state.poll_documents()
+        assert state.routes.match(HOST, "/timed") is not None
+        assert "its time has come" not in caplog.text and "Documents reloaded" in caplog.text
+
     def test_two_times_one_after_the_other(self, paths):
         timed(paths)
         timed(paths, "later-l4t3", "/later", starts_on="2027-01-07T08:00:05Z")

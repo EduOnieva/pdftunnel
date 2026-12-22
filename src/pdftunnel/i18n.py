@@ -145,7 +145,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         ),
         "panel.error.address_used": "Another document has this address: {other}.",
         "panel.error.address_taken": (
-            "Another document that is switched on has this address: {other}."
+            "Another document that is switched on, or timed, has this address: {other}."
         ),
         "panel.error.filename": "A plain file name, without slashes or quotes.",
         "panel.error.disposition": "Choose how it opens.",
@@ -156,6 +156,43 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.pin_limit": (
             "At most {limit} documents can be pinned. Pinned now: {titles}. Unpin one first."
         ),
+        "panel.state.timed": "Timed",
+        "panel.field.start": "When it opens",
+        "panel.field.start.now": "Now",
+        "panel.field.start.timed": "At a time I choose",
+        "panel.field.start.off": "Not yet: it stays switched off",
+        "panel.field.start.day": "Day",
+        "panel.field.start.time": "Time",
+        "panel.field.start.zone": "Time zone of this browser:",
+        "panel.start.at": "Switches itself on:",
+        "panel.start.title": "Switch on at a time",
+        "panel.start.submit": "Set the time",
+        "panel.start.change": "Change the time",
+        "panel.enable.now": "Switch on now",
+        "panel.log.action.schedule": "Start time set",
+        "panel.done.timed": 'The time is set. Until then its address answers "not found".',
+        "panel.done.created_timed": (
+            "The document is saved. It switches itself on at the time shown below; until then "
+            'its address answers "not found".'
+        ),
+        "panel.error.start.choice": "Choose when it opens.",
+        "panel.error.start.day": "Choose the day, as 2027-03-28.",
+        "panel.error.start.time": "Choose the time, as 09:00.",
+        "panel.error.start.script": (
+            "This browser did not say its time zone, so the time cannot be read. Nothing was saved."
+        ),
+        "panel.error.start.zone": (
+            "The time zone of this browser, {zone}, is not known here. Nothing was saved."
+        ),
+        "panel.error.start.gap": (
+            "That time does not exist on that day in {zone}: the clocks are moved forward. "
+            "Choose another time."
+        ),
+        "panel.error.start.twice": (
+            "That time comes twice on that day in {zone}: the clocks are moved back. Choose "
+            "a time before or after that hour."
+        ),
+        "panel.error.start.past": "That time has passed: it is now {now} in {zone}.",
         "panel.error.pin_off_page": (
             "Only a document that is on a list page can be pinned: switched on, with the tick "
             '"On the list page", under a public name that has a list page.'
@@ -308,7 +345,9 @@ TEXTS: dict[Language, dict[str, str]] = {
             "y /_pdftunnel son de pdftunnel."
         ),
         "panel.error.address_used": "Otro documento tiene esta dirección: {other}.",
-        "panel.error.address_taken": "Otro documento activado tiene esta dirección: {other}.",
+        "panel.error.address_taken": (
+            "Otro documento activado, o programado, tiene esta dirección: {other}."
+        ),
         "panel.error.filename": "Un nombre de archivo sencillo, sin barras ni comillas.",
         "panel.error.disposition": "Elige cómo se abre.",
         "panel.error.description": "Una línea de hasta 200 caracteres.",
@@ -319,6 +358,45 @@ TEXTS: dict[Language, dict[str, str]] = {
             "Se pueden fijar {limit} documentos como máximo. Fijados ahora: {titles}. "
             "Desfija uno primero."
         ),
+        "panel.state.timed": "Programado",
+        "panel.field.start": "Cuándo se activa",
+        "panel.field.start.now": "Ahora",
+        "panel.field.start.timed": "A una hora que elijo",
+        "panel.field.start.off": "Todavía no: queda desactivado",
+        "panel.field.start.day": "Día",
+        "panel.field.start.time": "Hora",
+        "panel.field.start.zone": "Zona horaria de este navegador:",
+        "panel.start.at": "Se activa el",
+        "panel.start.title": "Activar a una hora",
+        "panel.start.submit": "Fijar la hora",
+        "panel.start.change": "Cambiar la hora",
+        "panel.enable.now": "Activar ahora",
+        "panel.log.action.schedule": "Hora de activación fijada",
+        "panel.done.timed": (
+            "La hora está fijada. Hasta entonces su dirección responde «no encontrado»."
+        ),
+        "panel.done.created_timed": (
+            "El documento está guardado. Se activa solo a la hora indicada abajo; hasta "
+            "entonces su dirección responde «no encontrado»."
+        ),
+        "panel.error.start.choice": "Elige cuándo se activa.",
+        "panel.error.start.day": "Elige el día, así: 2027-03-28.",
+        "panel.error.start.time": "Elige la hora, así: 09:00.",
+        "panel.error.start.script": (
+            "Este navegador no ha indicado su zona horaria, así que la hora no se puede "
+            "leer. No se ha guardado nada."
+        ),
+        "panel.error.start.zone": (
+            "La zona horaria de este navegador, {zone}, no se conoce aquí. No se ha guardado nada."
+        ),
+        "panel.error.start.gap": (
+            "Esa hora no existe ese día en {zone}: los relojes se adelantan. Elige otra hora."
+        ),
+        "panel.error.start.twice": (
+            "Esa hora ocurre dos veces ese día en {zone}: los relojes se atrasan. Elige una "
+            "hora anterior o posterior a esa."
+        ),
+        "panel.error.start.past": "Esa hora ya ha pasado: ahora son las {now} en {zone}.",
         "panel.error.pin_off_page": (
             "Solo se puede fijar un documento que está en una página de lista: activado, con "
             "la marca «En la página de lista», en un nombre público que tiene página de lista."

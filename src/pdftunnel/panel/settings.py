@@ -6,12 +6,14 @@ problem is given back under its field, as the name of a text.
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
 
 from pdftunnel.config.schema import Document
 from pdftunnel.panel.files import clean_file_name
+from pdftunnel.panel.timing import StartRefusedError, start_moment
 
 # A field of the model -> the field of the form that the problem is shown at
 _FIELD_OF = {
@@ -50,6 +52,7 @@ def typed_address(raw: str) -> str | None:
 class Settings:
     data: dict[str, Any] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)  # form field -> text key
+    values: dict[str, str] = field(default_factory=dict)  # what those texts name
 
     def document(self, **more: Any) -> Document:
         return Document.model_validate({**self.data, **more})
@@ -61,9 +64,10 @@ def read_settings(
     *,
     current: Document | None = None,
     upload_name: str | None = None,
+    now: datetime | None = None,
 ) -> Settings:
     """`current` is the document being changed; None for a new one, whose file is then called
-    `upload_name`."""
+    `upload_name`, and which may start at a time: `now` says what is still ahead."""
     settings = Settings()
     data = settings.data
     data["title"] = form.get("title", "")
@@ -88,7 +92,7 @@ def read_settings(
     data["video"] = form.get("video", "").strip() or None
     data["listed"] = "listed" in form
     if current is None:
-        data["enabled"] = "enabled" in form
+        _read_start(form, settings, now)
     else:
         # What the form does not hold stays as it is: the switch has its own buttons, and
         # `access` is set by hand only
@@ -107,6 +111,27 @@ def read_settings(
     if not data["path"]:
         settings.errors["address"] = "panel.error.address"
     return settings
+
+
+def start_mode(form: dict[str, str]) -> str:
+    """When a new document opens: `now`, `timed` or `off`. A form without the choice (a page
+    that was open before 2.3, a script) is read by its tick "Switched on", as 2.2 read it."""
+    return form.get("start_mode") or ("now" if "enabled" in form else "off")
+
+
+def _read_start(form: dict[str, str], settings: Settings, now: datetime | None) -> None:
+    mode = start_mode(form)
+    settings.data["enabled"] = mode != "off"
+    if mode == "timed" and now is not None:
+        try:
+            settings.data["starts_on"] = start_moment(
+                form.get("start_day", ""), form.get("start_time", ""), form.get("zone", ""), now
+            )
+        except StartRefusedError as refusal:
+            settings.errors["start"] = refusal.key
+            settings.values.update(refusal.values)
+    elif mode not in ("now", "off"):
+        settings.errors["start"] = "panel.error.start.choice"
 
 
 def changed_fields(before: Document, after: Document) -> list[str]:

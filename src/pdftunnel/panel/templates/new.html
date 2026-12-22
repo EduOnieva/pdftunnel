@@ -6,7 +6,16 @@
 <form method="post" action="/new" enctype="multipart/form-data" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {{ settings.fields(values, errors, hosts) }}
-  <label class="choice"><input type="checkbox" name="enabled" value="1"{% if values.enabled %} checked{% endif %}> {{ words["panel.field.enabled"] }}</label>
+  <fieldset>
+    <legend>{{ words["panel.field.start"] }}</legend>
+    <label class="choice"><input type="radio" name="start_mode" value="now"{% if values.start_mode == "now" %} checked{% endif %}> {{ words["panel.field.start.now"] }}</label>
+    <div data-needs-zone hidden>
+      <label class="choice"><input type="radio" name="start_mode" value="timed"{% if values.start_mode == "timed" %} checked{% endif %}> {{ words["panel.field.start.timed"] }}</label>
+      {{ settings.start_fields(values.start_day, values.start_time) }}
+    </div>
+    <label class="choice"><input type="radio" name="start_mode" value="off"{% if values.start_mode == "off" %} checked{% endif %}> {{ words["panel.field.start.off"] }}</label>
+  </fieldset>
+  {{ settings.problem("start") }}
   {{ settings.more(values, errors) }}
 
   <label for="file">{{ words["panel.field.pdf"] }}</label>

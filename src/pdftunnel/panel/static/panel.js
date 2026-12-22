@@ -1,4 +1,6 @@
-// The panel's three comforts. Every page works without this file.
+// The panel's comforts, and one thing more: the name of this browser's time zone, for a
+// document that starts at a time. Every page works without this file; only that one choice
+// is not offered then.
 (function () {
   "use strict";
 
@@ -43,6 +45,37 @@
     host.addEventListener("change", function () {
       var option = host.options[host.selectedIndex];
       if (!touched && option) { listed.checked = option.getAttribute("data-listed") === "1"; }
+    });
+  }
+
+  // 4. A start time is typed as this browser's clock shows it. Only the browser knows its
+  //    time zone: its name goes with the form, and the server works out the moment. What
+  //    needs the name stays hidden without it
+  var zone = "";
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { zone = ""; }
+  if (zone) {
+    document.querySelectorAll("input[name=zone]").forEach(function (field) { field.value = zone; });
+    document.querySelectorAll("[data-zone-name]").forEach(function (name) { name.textContent = zone; });
+    document.querySelectorAll("[data-needs-zone]").forEach(function (block) { block.hidden = false; });
+    // Typing a day or a time is choosing "at a time"
+    var timed = document.querySelector("input[name=start_mode][value=timed]");
+    if (timed) {
+      ["start-day", "start-time"].forEach(function (id) {
+        var field = document.getElementById(id);
+        if (field) { field.addEventListener("input", function () { timed.checked = true; }); }
+      });
+    }
+    // 5. The moment a document starts, as this browser's clock will show it. The page
+    //    carries it in UTC; the browser's own rules turn it round, a second way to the
+    //    same answer as the server's
+    var two = function (n) { return (n < 10 ? "0" : "") + n; };
+    document.querySelectorAll("time[data-local]").forEach(function (shown) {
+      var at = new Date(shown.getAttribute("datetime"));
+      if (isNaN(at.getTime())) { return; }
+      var text = at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()) +
+        " " + two(at.getHours()) + ":" + two(at.getMinutes());
+      if (at.getSeconds()) { text += ":" + two(at.getSeconds()); }
+      shown.textContent = text + " (" + zone + ")";
     });
   }
 })();

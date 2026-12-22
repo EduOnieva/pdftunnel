@@ -37,6 +37,18 @@
 <p class="small">{{ words["panel.field.listed.hint"] }}</p>
 {% endmacro %}
 
+{# A day and a time, typed as the clock of the person at the browser shows them. The small
+   script writes the browser's time zone into `zone` and next to the fields; without it the
+   block that holds these fields stays hidden, and no time can be sent. #}
+{% macro start_fields(day, time) %}
+<label for="start-day">{{ words["panel.field.start.day"] }}</label>
+<input id="start-day" name="start_day" type="date" value="{{ day }}">
+<label for="start-time">{{ words["panel.field.start.time"] }}</label>
+<input id="start-time" name="start_time" type="time" value="{{ time }}">
+<input type="hidden" name="zone" value="">
+<p class="small">{{ words["panel.field.start.zone"] }} <strong data-zone-name></strong></p>
+{% endmacro %}
+
 {# The settings that the cards of a list page do not show. Plain fields: until 2.3 they sat in
    a fold, "More options", and were easy to miss. #}
 {% macro more(values, errors) %}

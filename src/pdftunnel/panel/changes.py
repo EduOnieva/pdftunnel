@@ -38,7 +38,8 @@ from pdftunnel.panel.pages import (
     upload_limit,
     words_of,
 )
-from pdftunnel.panel.settings import Settings, changed_fields, read_settings
+from pdftunnel.panel.settings import Settings, changed_fields, read_settings, start_mode
+from pdftunnel.panel.timing import StartRefusedError, start_moment
 from pdftunnel.panel.upload import UploadReader, UploadRefusedError, boundary_of
 from pdftunnel.store import Documents, DocumentStore, Entry, read_document
 from pdftunnel.web.middleware import client_ip
@@ -59,6 +60,10 @@ def is_upload(path: str) -> bool:
 
 def _now() -> datetime:
     return datetime.now(UTC).replace(microsecond=0)
+
+
+def _utc(moment: datetime) -> str:
+    return f"{moment.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"
 
 
 def _fresh(deps: PanelDeps) -> Documents:
@@ -217,7 +222,9 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             "description": "",
             "video": "",
             "listed": first["listed"],
-            "enabled": True,
+            "start_mode": "now",
+            "start_day": "",
+            "start_time": "",
             **(values or {}),
         }
         return render(
@@ -241,7 +248,9 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
         }
         values["disposition"] = form.get("disposition", "inline")
         values["listed"] = "listed" in form
-        values["enabled"] = "enabled" in form
+        values["start_mode"] = start_mode(form)
+        values["start_day"] = form.get("start_day", "")
+        values["start_time"] = form.get("start_time", "")
         return values
 
     @app.api_route("/new", methods=["GET", "HEAD"], include_in_schema=False)
@@ -253,12 +262,14 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
         hosts = list(deps.source.config.hosts)
         chosen: list[Settings] = []
         seen: dict[str, str] = {}
+        named: dict[str, str] = {}  # what the sentence of a refused start time names
 
         def on_fields(fields: dict[str, str], upload_name: str) -> None:
             # The text fields are in and the file is about to start: a mistake here is
             # answered at once, and the file is not read
             seen.update(fields)
-            settings = read_settings(fields, hosts, upload_name=upload_name)
+            settings = read_settings(fields, hosts, upload_name=upload_name, now=deps.now())
+            named.update(settings.values)
             if settings.errors:
                 raise UploadRefusedError(400, "panel.error.check", settings.errors)
             wanted = settings.document()
@@ -276,7 +287,9 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
         except UploadRefusedError as refusal:
             others = _fresh(deps)
             holder = _other_with(others, seen.get("host", ""), _typed_path(seen), None)
-            errors = field_texts(request, refusal.errors, other=_label(holder) if holder else "")
+            errors = field_texts(
+                request, refusal.errors, other=_label(holder) if holder else "", **named
+            )
             problem = error_text(request, refusal)
             if refusal.key in (
                 "panel.error.file",
@@ -306,8 +319,11 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
                 problem = error_text(request, _stored_nothing(exc))
                 return new_page(request, 500, typed_values(seen), problem=problem)
             deps.refresh()
-        deps.actions.record("create", address_of(request), doc_id, f"{document.host}")
-        return _to(f"/d/{doc_id}", "created")
+        detail = f"{document.host}"
+        if document.starts_on is not None:
+            detail += f", starts_on {_utc(document.starts_on)}"
+        deps.actions.record("create", address_of(request), doc_id, detail)
+        return _to(f"/d/{doc_id}", "created" if document.starts_on is None else "created_timed")
 
     # ---- one document
 
@@ -444,7 +460,10 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
                         return shown(
                             request, doc_id, status=409, problem=text.format(other=_label(holder))
                         )
-                after = before.model_copy(update={"enabled": on, "updated": _now()})
+                # Either way a start time goes: "on" is on now, and "off" is off for good
+                after = before.model_copy(
+                    update={"enabled": on, "starts_on": None, "updated": _now()}
+                )
                 await asyncio.to_thread(writer.save, doc_id, after)
                 deps.refresh()
         except _Refused as refused:
@@ -459,6 +478,36 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
     @app.post("/d/{raw_id}/disable", include_in_schema=False)
     async def disable(request: Request, raw_id: str) -> Response:
         return await switch(request, raw_id, on=False)
+
+    @app.post("/d/{raw_id}/start", include_in_schema=False)
+    async def start_at(request: Request, raw_id: str) -> Response:
+        """Switch a document on at a time: it is switched on now, with `starts_on` ahead."""
+        form: dict[str, str] = request.scope.get(FORM_KEY, {})
+        texts = words_of(request, deps)
+        typed = {"day": form.get("start_day", ""), "time": form.get("start_time", "")}
+        try:
+            async with deps.changes:
+                doc_id, before = whole(raw_id)
+                try:
+                    moment = start_moment(
+                        typed["day"], typed["time"], form.get("zone", ""), deps.now()
+                    )
+                except StartRefusedError as refusal:
+                    text = texts[refusal.key].format(**refusal.values)
+                    return shown(request, doc_id, status=400, errors={"start": text}, start=typed)
+                holder = _holder(_fresh(deps), before.host, before.path, doc_id)
+                if holder is not None:
+                    text = texts["panel.error.address_taken"].format(other=_label(holder))
+                    return shown(request, doc_id, status=409, problem=text, start=typed)
+                after = before.model_copy(
+                    update={"enabled": True, "starts_on": moment, "updated": _now()}
+                )
+                await asyncio.to_thread(writer.save, doc_id, after)
+                deps.refresh()
+        except _Refused as refused:
+            return refused.response
+        deps.actions.record("schedule", address_of(request), doc_id, _utc(moment))
+        return _to(f"/d/{doc_id}", "timed")
 
     @app.post("/d/{raw_id}/pin", include_in_schema=False)
     async def pin(request: Request, raw_id: str) -> Response:

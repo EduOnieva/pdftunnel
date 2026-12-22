@@ -11,6 +11,18 @@
   A restart changes nothing, and the container's `TZ` plays no part. `enabled: false` still
   means off. Every key is optional as before: a 2.2 folder works unchanged. An image older
   than 2.3 does not know the key and reports such a document as broken.
+- In the panel, a new document opens "Now", "At a time I choose" or "Not yet"; the tick
+  "Switched on" became that choice. A time is a day and a time as the clock of the person at
+  the browser shows them: the page names the browser's time zone, the small script sends its
+  name, and the server works out the moment with the time zone data of the image. The page
+  then shows the moment again in the browser's zone, worked out by the browser. A document's
+  page has the state "Timed", "Switch on now", "Switch off", and a form that sets or changes
+  the time, also for a document that is switched off. The action log has a new word,
+  `schedule`.
+- Refused, with nothing saved: a time that does not exist on the night the clocks go forward,
+  a time that comes twice on the night they go back, a time that has passed, a time zone the
+  image does not know, and a time without a zone. Without the panel's script the timed choice
+  is not offered: nothing is ever read in a zone that was guessed.
 - A document with a start time holds its address from the day it has one: a document that is
   being served never loses its address to one that starts later, and a clash shows before
   the time, not at it.
@@ -27,6 +39,8 @@
   address like any other, and the panel shows it and lets it be changed.
 
 ### Changed
+- A form of the panel that does not send the new choice (a page that was open before the
+  update, a script) is read by its tick "Switched on", as before.
 - A new document always gets the address that is typed, and the panel checks it: small
   letters, digits, `-`, `_` and `.`, in parts with `/` between them; no part starts with a
   dot; at most 200 characters; `/` alone stays good. A capital letter, a space, an accent, a

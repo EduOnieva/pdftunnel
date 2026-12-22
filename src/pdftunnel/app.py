@@ -87,11 +87,13 @@ class LiveState:
         documents = self._store.resolve(self._config, self._now())
         self._store.report(documents)
         for entry in documents.entries:
-            if entry.id in waited and entry.served and entry.document is not None:
+            started = entry.document.starts_on if entry.document is not None else None
+            # Only what the clock opened: one that was switched on by hand has no time left
+            if entry.id in waited and entry.served and started is not None:
                 log.info(
                     "routes/%s is switched on: its time has come (starts_on %s)",
                     entry.id,
-                    f"{entry.document.starts_on:%Y-%m-%dT%H:%M:%SZ}",
+                    f"{started:%Y-%m-%dT%H:%M:%SZ}",
                 )
         self._documents = documents
         self._next_start = documents.next_start

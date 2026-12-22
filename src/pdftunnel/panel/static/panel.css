@@ -38,12 +38,14 @@ h2 .small{margin-left:8px;color:var(--accent)}
 .log .card{margin-bottom:6px;padding:10px 14px}
 .state.on{color:var(--good)}
 .state.off{color:var(--muted)}
+.state.timed{color:var(--accent)}
+.start{font-size:14px}
 .state.broken,.problem,.error{color:var(--bad)}
 .facts{margin-top:6px;font-size:14px;color:var(--muted)}
 .facts span{display:inline-block;margin-right:12px}
 .mark{color:var(--text)}
 label{display:block;margin-bottom:6px;font-weight:600}
-input[type=text],input[type=password]{display:block;width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font:inherit}
+input[type=text],input[type=password],input[type=date],input[type=time]{display:block;width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font:inherit}
 button{min-height:44px;padding:8px 16px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font:inherit;font-weight:600;cursor:pointer}
 button.primary{margin-top:12px;border-color:transparent;background:var(--accent);color:var(--card)}
 dl{margin:0}
@@ -63,5 +65,8 @@ fieldset{margin:12px 0 0;padding:10px 12px;border:1px solid var(--border);border
 legend{padding:0 6px;font-weight:600}
 .choice{display:flex;align-items:center;min-height:44px;font-weight:400}
 .choice input{width:22px;height:22px;margin:0 10px 0 0}
+/* What waits for the small script stays out of the way until it comes */
+[hidden]{display:none!important}
+fieldset div{margin:0 0 8px}
 .actions form{display:inline-block;margin:0 8px 8px 0}
 button.danger{border-color:var(--bad);color:var(--bad)}

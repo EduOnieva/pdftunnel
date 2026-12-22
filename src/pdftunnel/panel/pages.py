@@ -190,6 +190,7 @@ def document_page(
     values: dict[str, Any] | None = None,
     errors: dict[str, str] | None = None,
     problem: str = "",
+    start: dict[str, str] | None = None,
 ) -> HTMLResponse:
     """One document: its link, its settings as a form, its file, its switches. A folder
     document is made by hand and has no form; a broken one can only go to the trash. A file
@@ -228,7 +229,10 @@ def document_page(
         editable=editable,
         replaceable=editable and document is not None and stored_as_pdf(document.file),
         switchable=whole,
-        enabled=document is not None and document.enabled,
+        # A time can be set, or set again, for a document that is not open: off, or waiting
+        timeable=whole and not entry.served,
+        start=start or {"day": "", "time": ""},
+        **_start_of(entry),
         # A pin can always be taken away; it can be set only where it would show
         pinned=whole and document is not None and document.pinned is not None,
         pinnable=whole and on_list_page(deps, entry),
@@ -301,7 +305,22 @@ def public_link(entry: Entry) -> str:
 def _state(entry: Entry) -> str:
     if entry.broken:
         return "broken"
+    if entry.waiting:
+        return "timed"
     return "on" if entry.document is not None and entry.document.enabled else "off"
+
+
+def _start_of(entry: Entry) -> dict[str, str]:
+    """The moment a waiting document opens, twice: as a machine reads it, for the small script
+    to write in the browser's own time zone, and in UTC for a page without the script."""
+    document = entry.document
+    if entry.broken or not entry.waiting or document is None or document.starts_on is None:
+        return {"starts_on": "", "starts_text": ""}
+    moment = document.starts_on.astimezone(UTC)
+    return {
+        "starts_on": f"{moment:%Y-%m-%dT%H:%M:%SZ}",
+        "starts_text": f"{moment:%Y-%m-%d %H:%M} UTC",
+    }
 
 
 def _row(entry: Entry, deps: PanelDeps, counts: dict[str, int]) -> dict[str, Any]:
@@ -325,6 +344,7 @@ def _row(entry: Entry, deps: PanelDeps, counts: dict[str, int]) -> dict[str, Any
         "label": document.label if document is not None else entry.id,
         "link": public_link(entry),
         "state": _state(entry),
+        **_start_of(entry),
         "problem": entry.problem or "",
         "marks": marks,
         "size": size,
