@@ -16,14 +16,14 @@ classifiers = [
     "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
 ]
 dependencies = [
-    "fastapi==0.165.0",
+    "fastapi==0.165.2",
     "jinja2==3.1.6",
     "pydantic==2.14.4",
-    "pydantic-settings==2.16.3",
+    "pydantic-settings==2.16.4",
     "pyjwt[crypto]==2.15.1",
     "python-multipart==0.0.34",
     "pyyaml==6.0.4",
-    "uvicorn==0.54.0",
+    "uvicorn==0.56.0",
 ]
 
 [project.urls]
@@ -34,7 +34,7 @@ pdftunnel = "pdftunnel.cli:main"
 
 [dependency-groups]
 dev = [
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "mypy==2.4.1",
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
