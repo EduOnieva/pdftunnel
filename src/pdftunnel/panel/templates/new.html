@@ -11,7 +11,11 @@
     <label class="choice"><input type="radio" name="start_mode" value="now"{% if values.start_mode == "now" %} checked{% endif %}> {{ words["panel.field.start.now"] }}</label>
     <div data-needs-zone hidden>
       <label class="choice"><input type="radio" name="start_mode" value="timed"{% if values.start_mode == "timed" %} checked{% endif %}> {{ words["panel.field.start.timed"] }}</label>
-      {{ settings.start_fields(values.start_day, values.start_time) }}
+      {# The day and the time belong to this choice alone: the small script shows them
+         while it is the one made #}
+      <div data-start-when hidden>
+        {{ settings.start_fields(values.start_day, values.start_time) }}
+      </div>
     </div>
     <label class="choice"><input type="radio" name="start_mode" value="off"{% if values.start_mode == "off" %} checked{% endif %}> {{ words["panel.field.start.off"] }}</label>
   </fieldset>

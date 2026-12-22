@@ -20,7 +20,6 @@ _FIELD_OF = {
     "title": "title",
     "host": "host",
     "path": "address",
-    "filename": "filename",
     "disposition": "disposition",
     "description": "description",
     "video": "video",
@@ -83,10 +82,9 @@ def read_settings(
         settings.errors["address"] = "panel.error.address"
     stored = current.file if current is not None else clean_file_name(upload_name or "")
     data["file"] = stored
-    # Empty: the file's own name. For a document that is there, what it has stays
-    data["filename"] = form.get("filename", "").strip() or (
-        current.filename if current is not None else stored
-    )
+    # No form sets the name the reader saves: it is the name of the file that was uploaded.
+    # For a document that is there, what it has stays; a replacement gives it a new one
+    data["filename"] = current.filename if current is not None else stored
     data["disposition"] = form.get("disposition", "inline")
     data["description"] = form.get("description", "").strip() or None
     data["video"] = form.get("video", "").strip() or None

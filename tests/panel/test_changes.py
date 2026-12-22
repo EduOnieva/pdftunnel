@@ -131,7 +131,6 @@ class TestUpload:
             deps,
             host=OTHER,
             address="price-list/2027.pdf",  # no slash at the start: a person types it so
-            filename="Lista 2027.pdf",
             disposition="attachment",
             description="Valid until June.",
             video="https://video.example/watch/abc",
@@ -140,7 +139,7 @@ class TestUpload:
         assert response.status_code == 303
         document = document_of(paths, new_ids(paths, before)[0])
         assert (document.host, document.path) == (OTHER, "/price-list/2027.pdf")
-        assert document.filename == "Lista 2027.pdf" and document.disposition.value == "attachment"
+        assert document.filename == "Price list.pdf" and document.disposition.value == "attachment"
         assert document.description == "Valid until June." and document.listed
         assert document.video == "https://video.example/watch/abc"
 
@@ -438,8 +437,6 @@ class TestRefusedUploads:
             ("video", "http://video.example/x"),
             ("video", "javascript:alert(1)"),
             ("description", "x" * 201),
-            ("filename", 'a"b.pdf'),
-            ("filename", "a/b.pdf"),
             ("disposition", "sideways"),
         ],
     )
@@ -448,6 +445,19 @@ class TestRefusedUploads:
         response = await upload(signed, deps, **{field: value})
         assert response.status_code == 400
         assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
+
+    @pytest.mark.parametrize("typed", ["Chosen.pdf", 'a"b.pdf', "a/b.pdf", "../../x", "a\x00b.pdf"])
+    async def test_a_name_for_the_reader_that_a_form_sends_is_not_read(
+        self, signed, deps, paths, typed
+    ):
+        """No form of the panel has that field any more: 2.4 was the last with it. One
+        written by hand gains nothing: the name is the uploaded file's own, whatever comes
+        with it."""
+        before = ids(paths)
+        response = await upload(signed, deps, filename=typed)
+        assert response.status_code == 303
+        document = document_of(paths, new_ids(paths, before)[0])
+        assert document.file == "Price list.pdf" and document.filename == "Price list.pdf"
 
     async def test_a_forged_upload(self, signed, deps, paths):
         before = ids(paths)
@@ -522,7 +532,6 @@ class TestSettings:
             "title": "Download",
             "host": HOST,
             "address": "/download",
-            "filename": "",
             "disposition": "attachment",
             "description": "",
             "video": "",
@@ -530,6 +539,16 @@ class TestSettings:
         form.update(changes)
         response: httpx.Response = await signed.post(f"/d/{doc_id}", data=form)
         return response
+
+    @pytest.mark.parametrize("typed", ["Chosen.pdf", 'a"b.pdf', "a/b.pdf", "../../x"])
+    async def test_a_name_for_the_reader_that_the_form_sends_is_not_read(
+        self, signed, deps, paths, typed
+    ):
+        before = document_of(paths, "download-a1b2")
+        saved = await self.save(signed, deps, "download-a1b2", filename=typed)
+        assert saved.status_code == 303
+        after = document_of(paths, "download-a1b2")
+        assert (after.file, after.filename) == (before.file, before.filename)
 
     async def test_description_and_video_saved_changed_and_removed(self, signed, deps, paths):
         saved = await self.save(
@@ -686,9 +705,13 @@ class TestReplace:
         page = await signed.get(response.headers["location"] + "&lang=en")
         assert "Cloudflare may still show the old file for up to 5 minutes." in page.text
 
-    async def test_another_name_for_the_reader(self, signed, deps, paths):
-        await upload(signed, deps, PDF, "x.pdf", "/d/download-a1b2/file", filename="Chosen.pdf")
-        assert document_of(paths, "download-a1b2").filename == "Chosen.pdf"
+    @pytest.mark.parametrize("typed", ["Chosen.pdf", 'a"b.pdf', "a/b.pdf", "../../x"])
+    async def test_a_name_for_the_reader_that_the_form_sends_is_not_read(
+        self, signed, deps, paths, typed
+    ):
+        response = await upload(signed, deps, PDF, "x.pdf", "/d/download-a1b2/file", filename=typed)
+        assert response.status_code == 303
+        assert document_of(paths, "download-a1b2").filename == "x.pdf"
 
     async def test_not_a_pdf_leaves_everything_as_it_was(self, signed, deps, paths):
         response = await upload(signed, deps, b"<html>", "x.pdf", "/d/download-a1b2/file")
@@ -1019,7 +1042,6 @@ class TestPins:
             "title": "Download",
             "host": HOST,
             "address": "/download",
-            "filename": "",
             "disposition": "attachment",
             "description": "New words.",
             "video": "",
@@ -1304,13 +1326,6 @@ class TestWhatHappensMeanwhile:
             }
             await create_panel_app(deps)(scope, receive, send)
             assert list(paths.incoming_dir.iterdir()) == []
-        assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == PDF
-
-    async def test_a_reader_name_that_breaks_the_rule(self, signed, deps, paths):
-        response = await upload(
-            signed, deps, PDF, "x.pdf", "/d/download-a1b2/file", filename='a"b.pdf'
-        )
-        assert response.status_code == 400
         assert (paths.routes_dir / "download-a1b2" / "catalogue.pdf").read_bytes() == PDF
 
     async def test_a_restore_onto_an_id_that_is_taken(self, signed, deps, paths):

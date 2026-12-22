@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+A 2.4 `/config` folder works unchanged. Two changes to the panel's forms; nothing changes in
+what a visitor is sent for a document that is there.
+
+### Changed
+- The form for a new document shows the day, the time and the time zone only while "At a time
+  I choose" is the choice. They were always there, under all three choices.
+
+### Removed
+- The field "File name the reader sees", from the form for a new document, from a document's
+  settings and from the replacement of its file. It read as the name a reader sees, and it
+  is only the name a browser saves the file under: the tab of a browser shows the title
+  written inside the PDF. That name is now always the uploaded file's own, as it was when
+  the field was left empty; a form that still sends the field is not read. `filename` in
+  `route.yaml` is unchanged: a name that was typed stays until the file is replaced, and
+  the key can be set by hand.
+
 ## 2.4 - 2026-12-22
 
 Nothing changes in what pdftunnel does or in how it is set up: a 2.3 `/config` folder works

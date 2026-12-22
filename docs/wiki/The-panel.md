@@ -82,7 +82,6 @@ The settings of a document:
 | Title | 1 to 120 characters |
 | Public name | One of `hosts:` |
 | Address | Typed by you: small letters, digits, `-`, `_` and `.`, in parts with `/` between them, at most 200 characters; `/` alone is the host name itself. No other document of that public name may have it, switched on or off. Without an address nothing is saved |
-| File name the reader sees | Default: the uploaded file's own name |
 | How it opens | In the browser, or as a download |
 | Short description, video link | Optional; shown on the document's card on the list page |
 | On the list page | "No" also asks search engines to leave the document out |
@@ -94,6 +93,12 @@ The settings of a document:
   address is changed. `route.yaml` itself takes more ([[Configuration]]).
 - Until 2.3 the panel could make a "secret address" of 22 random characters. Such a document
   is served as before: its address is an address like any other, and can be changed.
+- **The name a reader's browser saves the file under** is not a setting of the panel: it is
+  the name of the file that was uploaded, and after a replacement the name of the new file.
+  Until 2.4 a field asked for it. A name that was typed there stays until the file is
+  replaced; `filename` in `route.yaml` can still be set by hand ([[Configuration]]). The
+  title a browser's tab shows for a PDF is the one written inside the PDF itself, which
+  pdftunnel does not change.
 - Every setting is a plain field of both forms. With one name in `hosts:`, the public name is
   not asked for.
 - An upload is read as it arrives and written straight to disk: it is never held in memory.
@@ -113,7 +118,7 @@ The settings of a document:
 
 ## A document that opens at a time
 
-Upload it and set it up as any other, and choose "At a time I choose" with a day and a time.
+Upload it and set it up as any other, and choose "At a time I choose": the day and the time are asked for then.
 It is saved switched on with that moment in its `route.yaml` (`starts_on`), and until then it
 is a switched-off document for every visitor: "not found", on no list page. At its moment
 the public container opens it by itself, within 2 seconds, and it is on the list page.

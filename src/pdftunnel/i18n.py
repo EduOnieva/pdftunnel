@@ -53,7 +53,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.field.address": "Address",
         "panel.field.file": "File",
         "panel.field.folder": "Folder",
-        "panel.field.filename": "File name the reader sees",
+        "panel.field.filename": "Name of the saved file",
         "panel.field.disposition": "How it opens",
         "panel.field.inline": "In the browser",
         "panel.field.attachment": "As a download",
@@ -90,7 +90,6 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.field.title": "Title",
         "panel.field.pdf": "The PDF",
         "panel.field.pdf.limit": "Up to {megabytes} MB.",
-        "panel.field.filename.hint": "Empty: the file's own name.",
         "panel.field.listed.hint": "Ticked: on the list page, and open to search engines.",
         "panel.save": "Save",
         "panel.replace.title": "Replace the file",
@@ -147,7 +146,6 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.address_taken": (
             "Another document that is switched on, or timed, has this address: {other}."
         ),
-        "panel.error.filename": "A plain file name, without slashes or quotes.",
         "panel.error.disposition": "Choose how it opens.",
         "panel.error.description": "One line of up to 200 characters.",
         "panel.error.video": "An address that starts with https://, up to 500 characters.",
@@ -248,7 +246,7 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.field.address": "Dirección",
         "panel.field.file": "Archivo",
         "panel.field.folder": "Carpeta",
-        "panel.field.filename": "Nombre que ve el lector",
+        "panel.field.filename": "Nombre del archivo guardado",
         "panel.field.disposition": "Cómo se abre",
         "panel.field.inline": "En el navegador",
         "panel.field.attachment": "Como descarga",
@@ -285,7 +283,6 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.field.title": "Título",
         "panel.field.pdf": "El PDF",
         "panel.field.pdf.limit": "Hasta {megabytes} MB.",
-        "panel.field.filename.hint": "Vacío: el nombre del propio archivo.",
         "panel.field.listed.hint": (
             "Marcado: aparece en la página de lista y los buscadores pueden encontrarlo."
         ),
@@ -348,7 +345,6 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.address_taken": (
             "Otro documento activado, o programado, tiene esta dirección: {other}."
         ),
-        "panel.error.filename": "Un nombre de archivo sencillo, sin barras ni comillas.",
         "panel.error.disposition": "Elige cómo se abre.",
         "panel.error.description": "Una línea de hasta 200 caracteres.",
         "panel.error.video": "Una dirección que empiece por https://, hasta 500 caracteres.",

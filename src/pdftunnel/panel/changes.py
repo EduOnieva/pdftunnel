@@ -217,7 +217,6 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             "title": "",
             "host": first["name"],
             "address": "",
-            "filename": "",
             "disposition": "inline",
             "description": "",
             "video": "",
@@ -244,7 +243,7 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
         """What the person typed, to show the form again without making them type it twice."""
         values: dict[str, Any] = {
             name: form.get(name, "")
-            for name in ("title", "host", "address", "filename", "description", "video")
+            for name in ("title", "host", "address", "description", "video")
         }
         values["disposition"] = form.get("disposition", "inline")
         values["listed"] = "listed" in form
@@ -410,14 +409,8 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
         names: list[str] = []
 
         def on_fields(fields: dict[str, str], upload_name: str) -> None:
-            name = fields.get("filename", "").strip() or clean_file_name(upload_name)
-            try:
-                Document(host="x.example", path="/x", file="x.pdf", filename=name)
-            except ValueError as exc:
-                raise UploadRefusedError(
-                    400, "panel.error.check", {"file": "panel.error.filename"}
-                ) from exc
-            names.append(name)
+            # The name the reader saves from now on: the new file's own, cleaned
+            names.append(clean_file_name(upload_name))
 
         part = writer.new_part()
         try:

@@ -181,6 +181,10 @@ class TestANewDocument:
         ):
             assert piece in block
         assert 'name="start_mode" value="off"' in html and 'value="off"' not in block
+        # The day and the time have a block of their own, which the script shows only while
+        # "at a time" is the choice. The choice itself is outside it
+        when = block[block.index("<div data-start-when hidden>") :]
+        assert 'name="start_mode"' not in when and 'name="start_day"' in when
         assert html.index('name="start_mode"') < html.index('name="file"')
 
     async def test_a_timed_document_holds_its_address(self, signed, deps, paths, timer):

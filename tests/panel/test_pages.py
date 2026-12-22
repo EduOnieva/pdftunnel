@@ -344,11 +344,13 @@ class TestTheForms:
         """Until 2.3 three of them sat in a fold, "More options", and were easy to miss."""
         html = (await signed.get("/new", params={"lang": "en"})).text
         assert "<details" not in html and "<summary" not in html and "More options" not in html
-        names = ("title", "address", "description", "listed", "filename", "disposition", "video")
+        names = ("title", "address", "description", "listed", "disposition", "video")
         places = [html.index(f'name="{name}"') for name in names]
         assert places == sorted(places)
         # The file is still the last field: the server needs the text fields first
         assert places[-1] < html.index('name="file"')
+        # The name the reader saves is the uploaded file's own: no field asks for it
+        assert 'name="filename"' not in html
 
     @pytest.mark.parametrize(
         "route",
@@ -364,8 +366,10 @@ class TestTheForms:
         deps.source.reconfigure()
         html = (await signed.get("/d/more-m0r3")).text
         assert "<details" not in html
-        for name in ("filename", "disposition", "video"):
+        for name in ("disposition", "video"):
             assert f'name="{name}"' in html
+        # Neither the settings nor the replacement ask for the name the reader saves
+        assert 'name="filename"' not in html
         if "video" in route:
             assert 'value="https://video.example/watch/abc"' in html
         chosen = route.get("disposition", "inline")

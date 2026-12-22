@@ -207,7 +207,6 @@ def document_page(
             "title": document.title or "",
             "host": document.host,
             "address": document.path,
-            "filename": document.filename or "",
             "disposition": document.disposition.value,
             "description": document.description or "",
             "video": document.video or "",
