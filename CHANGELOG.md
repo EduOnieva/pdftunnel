@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- The tests now send a forwarded address through the real server with `TRUSTED_PROXIES` set,
+  for the panel and for the public side, and the smoke test does so on the built image. Until
+  now that rule was only tested on requests made by hand, so a new version of the server
+  library could not fail a test there.
+
 ## 2.2 - 2026-12-10
 
 Nothing changes in what pdftunnel does or in how it is set up: a 2.1 `/config` folder works

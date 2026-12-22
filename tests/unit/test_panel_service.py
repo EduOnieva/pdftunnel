@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import signal
@@ -178,3 +179,85 @@ async def test_a_clean_up_that_fails_does_not_end_the_panel(paths, monkeypatch, 
         assert await task == 0
     assert "The clean-up of the trash failed; the next one is in a day" in caplog.text
     assert "RuntimeError: an odd folder" in caplog.text and "Stopped" in caplog.text
+
+
+async def _panel_with_proxy(paths, monkeypatch, trusted: str | None, header: str | None = None):
+    """Start the real panel on a free port; returns its task and its base address."""
+    port = free_port()
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("PANEL_PASSWORD_HASH", LINE)
+    monkeypatch.setenv("WEB_BIND", "127.0.0.1")
+    monkeypatch.setenv("WEB_PORT", str(port))
+    if trusted:
+        monkeypatch.setenv("TRUSTED_PROXIES", trusted)
+    if header:
+        monkeypatch.setenv("CLIENT_IP_HEADER", header)
+    paths.config_file.write_text(f"hosts: [{HOST}]\npanel:\n  host: localhost:{port}\n")
+    task = asyncio.create_task(run_admin(EnvSettings(), paths))
+    base = f"http://localhost:{port}"
+    async with httpx.AsyncClient(base_url=base) as client:
+
+        async def healthy() -> bool:
+            try:
+                return (await client.get("/healthz")).status_code == 200
+            except httpx.ConnectError:
+                return False
+
+        await _until(healthy)
+    return task, base
+
+
+async def _stop(task) -> None:
+    os.kill(os.getpid(), signal.SIGTERM)
+    async with asyncio.timeout(10):
+        assert await task == 0
+
+
+@pytest.mark.parametrize(
+    ("trusted", "header", "sent", "expected"),
+    [
+        # The last value is the one the trusted proxy wrote
+        ("127.0.0.1", None, {"X-Forwarded-For": "198.51.100.1, 203.0.113.9"}, "203.0.113.9"),
+        ("127.0.0.0/8", None, {"X-Forwarded-For": "203.0.113.9"}, "203.0.113.9"),
+        (None, None, {"X-Forwarded-For": "203.0.113.9"}, "127.0.0.1"),
+        ("10.0.0.0/8", None, {"X-Forwarded-For": "203.0.113.9"}, "127.0.0.1"),
+        ("127.0.0.1", None, {"X-Forwarded-For": "not an address"}, "127.0.0.1"),
+        (
+            "127.0.0.1",
+            "cf-connecting-ip",
+            {"Cf-Connecting-Ip": "203.0.113.9", "X-Forwarded-For": "1.2.3.4"},
+            "203.0.113.9",
+        ),
+        (None, None, {"Cf-Connecting-Ip": "203.0.113.9"}, "127.0.0.1"),
+    ],
+)
+async def test_the_visitors_address_through_the_real_server(
+    paths, monkeypatch, trusted, header, sent, expected
+):
+    """What the tests with a hand-made request cannot show: the sender's address as the server
+    library reports it, the headers as it hands them on, and TRUSTED_PROXIES from the
+    environment to the panel. A new version of that library is checked here."""
+    task, base = await _panel_with_proxy(paths, monkeypatch, trusted, header)
+    async with httpx.AsyncClient(base_url=base) as client:
+        wrong = await client.post("/login", data={"password": "wrong"}, headers=sent)
+        assert wrong.status_code == 403
+    await _stop(task)
+    lines = [json.loads(line) for line in paths.actions_file.read_text().splitlines()]
+    assert [line["action"] for line in lines] == ["login_failed"]
+    assert lines[0]["address"] == expected
+
+
+async def test_the_sign_in_limit_counts_per_forwarded_address(paths, monkeypatch):
+    task, base = await _panel_with_proxy(paths, monkeypatch, "127.0.0.1")
+    first = {"X-Forwarded-For": "203.0.113.9"}
+    other = {"X-Forwarded-For": "203.0.113.10"}
+    async with httpx.AsyncClient(base_url=base) as client:
+        for _ in range(5):
+            wrong = await client.post("/login", data={"password": "wrong"}, headers=first)
+            assert wrong.status_code == 403
+        held = await client.post("/login", data={"password": PASSWORD}, headers=first)
+        assert held.status_code == 429
+        # Another visitor behind the same proxy is not held up
+        free = await client.post("/login", data={"password": PASSWORD}, headers=other)
+        assert free.status_code == 303
+    await _stop(task)

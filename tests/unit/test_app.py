@@ -475,3 +475,40 @@ async def test_a_task_that_ended_on_an_error_does_not_take_the_last_save_with_it
     )
     assert "Stopped" in caplog.text
     assert json.loads(paths.counters_file.read_text()) == {"catalogue-k3f9": 1}
+
+
+@pytest.mark.parametrize(
+    ("trusted", "expected"), [("127.0.0.1", "203.0.113.9"), (None, "127.0.0.1")]
+)
+async def test_the_visitors_address_through_the_real_server(
+    paths, monkeypatch, caplog, trusted, expected
+):
+    """The access log's address with the real server in the way: from a trusted proxy the last
+    value of the header, from anyone else the sender."""
+    port = free_port()
+    monkeypatch.setenv("CONFIG_DIR", str(paths.config_dir))
+    monkeypatch.setenv("TUNNEL_MODE", "external")
+    monkeypatch.setenv("WEB_BIND", "127.0.0.1")
+    monkeypatch.setenv("WEB_PORT", str(port))
+    if trusted:
+        monkeypatch.setenv("TRUSTED_PROXIES", trusted)
+    paths.config_file.write_text(f"hosts: [{HOST}]\n")
+    caplog.set_level(logging.INFO)
+    task = asyncio.create_task(Application(EnvSettings(), paths).run())
+    base = f"http://127.0.0.1:{port}"
+    async with httpx.AsyncClient(base_url=base, headers={"Host": HOST}) as client:
+
+        async def healthy() -> bool:
+            try:
+                return (await client.get("/healthz")).status_code == 200
+            except httpx.ConnectError:
+                return False
+
+        await _until(healthy, 10)
+        sent = {"X-Forwarded-For": "198.51.100.1, 203.0.113.9"}
+        assert (await client.get("/download", headers=sent)).status_code == 200
+    os.kill(os.getpid(), signal.SIGTERM)
+    async with asyncio.timeout(10):
+        assert await task == 0
+    lines = [r.getMessage() for r in caplog.records if r.name == "pdftunnel.access"]
+    assert any(line.startswith(f"{expected} GET {HOST}/download 200 ") for line in lines), lines

@@ -268,6 +268,7 @@ PANEL_MOUNTS="-v $CONFIG/config.yaml:/config/config.yaml:ro -v $CONFIG/site:/con
 docker run -d --name "$PANEL_NAME" $AS_ME \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   $PANEL_MOUNTS -e FILE__PANEL_PASSWORD_HASH=/run/secrets/panel_password_hash \
+  -e TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 \
   -p 127.0.0.1::8080 "$IMAGE" admin >/dev/null
 PORT="$(docker port "$PANEL_NAME" 8080 | head -1 | sed 's/.*://')"
 BASE="http://127.0.0.1:$PORT"
@@ -287,6 +288,12 @@ grep -qi '^location: /login' <<<"$REDIRECT" || panel_fail "the redirect does not
 grep -qi '^cache-control: no-store' <<<"$REDIRECT" || panel_fail "no Cache-Control on the redirect"
 status="$(panel -o /dev/null -w '%{http_code}' --data-urlencode 'password=not the password' "$BASE/login")"
 [ "$status" = 403 ] || panel_fail "a wrong password returned $status"
+# Behind a proxy that is trusted (here: Docker's own network, which the request comes through),
+# the visitor's address is the last value of the header: the server library hands both on
+status="$(panel -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.1, 203.0.113.9' --data-urlencode 'password=still not it' "$BASE/login")"
+[ "$status" = 403 ] || panel_fail "a wrong password through a proxy returned $status"
+grep -q '"action": "login_failed", "address": "203.0.113.9"' "$CONFIG/panel/actions.log" \
+  || panel_fail "the visitor's address is not read from the trusted proxy's header: $(cat "$CONFIG/panel/actions.log")"
 # As a browser posts the form: with the panel's own origin. A browser sends `Origin: null`
 # when the page's Referrer-Policy is no-referrer, and that is refused: so the value is checked
 grep -qi '^referrer-policy: same-origin' <<<"$(panel -D - -o /dev/null "$BASE/login")" ||

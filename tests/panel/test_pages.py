@@ -1,12 +1,16 @@
 """The sign-in, the pages that show, the languages, the action log's lines."""
 
+import ipaddress
 import json
 import re
 from typing import Any
 
+import httpx
 import pytest
 
+from pdftunnel.panel import create_panel_app
 from pdftunnel.panel.session import COOKIE
+from pdftunnel.web.middleware import AddressRule
 from tests.conftest import HOST, OTHER, PDF, write_document
 from tests.panel.conftest import PANEL, PASSWORD, csrf_of
 from tests.panel.test_guard import assert_panel_headers
@@ -102,6 +106,19 @@ class TestSignIn:
         forwarded = {"X-Forwarded-For": "192.0.2.77"}
         await client.post("/login", data={"password": "wrong"}, headers=forwarded)
         assert log_lines(paths)[-1]["address"] == "203.0.113.5"  # not trusted: the peer
+
+    async def test_a_trusted_proxy_is_believed_its_last_value(self, deps, paths):
+        deps.rule = AddressRule(trusted_proxies=(ipaddress.ip_network("203.0.113.5/32"),))
+        transport = httpx.ASGITransport(app=create_panel_app(deps), client=("203.0.113.5", 4000))
+        async with httpx.AsyncClient(transport=transport, base_url=f"https://{PANEL}") as proxied:
+            forwarded = {"X-Forwarded-For": "198.51.100.1, 192.0.2.77"}
+            for _ in range(5):
+                await proxied.post("/login", data={"password": "wrong"}, headers=forwarded)
+            held = await proxied.post("/login", data={"password": PASSWORD}, headers=forwarded)
+            other = {"X-Forwarded-For": "192.0.2.78"}
+            free = await proxied.post("/login", data={"password": PASSWORD}, headers=other)
+        assert held.status_code == 429 and free.status_code == 303
+        assert {entry["address"] for entry in log_lines(paths)} == {"192.0.2.77", "192.0.2.78"}
 
     async def test_sign_out(self, signed, deps, paths):
         response = await signed.post("/logout", data={"csrf": csrf_of(deps, signed)})
