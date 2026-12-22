@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.4 - 2026-12-22
+
+Nothing changes in what pdftunnel does or in how it is set up: a 2.3 `/config` folder works
+unchanged.
+
+### Changed
+- The image is built on Alpine 3.25 (`python:3.13.18-alpine3.25`); it was 3.24. Python stays
+  3.13.18. Alpine 3.24 had no fixed packages for the busybox and musl entries that image
+  scanners list; 3.25 brings busybox 1.38.0 and a newer musl. Two entries stay, and neither
+  can be fixed here: one in sqlite, for which Alpine has no fixed package yet (Python needs
+  that library), and one inside cloudflared, which the image takes from Cloudflare as it is.
+
+### Fixed
+- A test of the panel's writer failed now and then: it counted the answers of a second thread
+  without waiting for them. No code of the program changed.
+
 ## 2.3 - 2026-12-22
 
 A 2.2 `/config` folder works unchanged, and there is nothing to do but pull: no new setting,
