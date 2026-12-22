@@ -38,7 +38,7 @@
 {% if editable %}
 <form method="post" action="/d/{{ id }}" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  {{ settings.fields(values, errors, hosts, true) }}
+  {{ settings.fields(values, errors, hosts) }}
   {{ settings.more(values, errors) }}
   <button type="submit" class="primary">{{ words["panel.save"] }}</button>
 </form>
@@ -72,12 +72,6 @@
 </section>
 <section class="card actions">
   <h2>{{ words["panel.actions.title"] }}</h2>
-  {% if editable %}
-  <form method="post" action="/d/{{ id }}/secret">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit">{{ words["panel.secret.submit"] }}</button>
-  </form>
-  {% endif %}
   <form method="post" action="/d/{{ id }}/delete">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button type="submit" class="danger">{{ words["panel.delete.submit"] }}</button>

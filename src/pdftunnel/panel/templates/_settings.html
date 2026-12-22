@@ -6,7 +6,7 @@
 {% endif %}
 {% endmacro %}
 
-{% macro fields(values, errors, hosts, typed_only) %}
+{% macro fields(values, errors, hosts) %}
 <label for="title">{{ words["panel.field.title"] }}</label>
 <input id="title" name="title" type="text" required maxlength="120" value="{{ values.title }}">
 {{ problem("title") }}
@@ -24,17 +24,9 @@
 {% endif %}
 {{ problem("host") }}
 
-{% if typed_only %}
+{# A phone must not change what is typed: no capital letter at the start, no correction #}
 <label for="address">{{ words["panel.field.address"] }}</label>
-<input id="address" name="address" type="text" required value="{{ values.address }}">
-{% else %}
-<fieldset>
-  <legend>{{ words["panel.field.address"] }}</legend>
-  <label class="choice"><input type="radio" name="address_mode" value="typed"{% if values.address_mode == "typed" %} checked{% endif %}> {{ words["panel.field.address.typed"] }}</label>
-  <label class="choice"><input type="radio" name="address_mode" value="secret"{% if values.address_mode != "typed" %} checked{% endif %}> {{ words["panel.field.address.secret"] }}</label>
-  <input id="address" name="address" type="text" value="{{ values.address }}" placeholder="/price-list" aria-label="{{ words["panel.field.address"] }}">
-</fieldset>
-{% endif %}
+<input id="address" name="address" type="text" required value="{{ values.address }}" placeholder="/price-list" autocapitalize="none" autocorrect="off" spellcheck="false">
 {{ problem("address") }}
 
 <label for="description">{{ words["panel.field.description"] }}</label>

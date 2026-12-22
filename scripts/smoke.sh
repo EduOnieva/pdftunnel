@@ -68,7 +68,7 @@ AS_ME="--user $(id -u):$(id -g)"
 # The public container's mounts: it reads the settings and the documents, and writes its state
 MOUNTS="-v $CONFIG/config.yaml:/config/config.yaml:ro -v $CONFIG/site:/config/site:ro -v $CONFIG/routes:/config/routes:ro -v $CONFIG/state:/config/state"
 
-echo "== --version, check-config, token"
+echo "== --version, check-config"
 docker run --rm $AS_ME "$IMAGE" --version
 CHECK="$(docker run --rm $AS_ME $MOUNTS "$IMAGE" check-config)"
 echo "$CHECK"
@@ -76,7 +76,6 @@ grep -q 'dated-d4t3  \[broken: route.yaml: not valid YAML' <<<"$CHECK" \
   || { echo "FAIL: a day that does not exist is not one broken document" >&2; exit 1; }
 grep -q 'linked-l1nk .*file missing' <<<"$CHECK" \
   || { echo "FAIL: a file linked to route.yaml counts as there" >&2; exit 1; }
-docker run --rm $AS_ME "$IMAGE" token | grep -Eq '^[a-z0-9]{22}$'
 
 echo "== start"
 docker run -d --name "$NAME" $AS_ME \
@@ -329,7 +328,7 @@ printf '%%PDF-1.4\nfirst\n%%%%EOF\n' > "$WORK/first.pdf"
 printf '%%PDF-1.4\nsecond\n%%%%EOF\n' > "$WORK/second.pdf"
 printf 'not a pdf\n' > "$WORK/fake.pdf"
 UPLOADED="$(signed -D - -o /dev/null -F "csrf=$TOKEN" -F 'title=Smoke upload' -F "host=$HOST" \
-  -F address_mode=typed -F address=/smoke-upload -F enabled=1 -F "file=@$WORK/first.pdf" "$BASE/new")"
+  -F address=/smoke-upload -F enabled=1 -F "file=@$WORK/first.pdf" "$BASE/new")"
 grep -qi '^HTTP/1.1 303' <<<"$UPLOADED" || panel_fail "the upload: $UPLOADED"
 DOC="$(grep -i '^location:' <<<"$UPLOADED" | sed 's|.*/d/||; s/?.*//' | tr -d '\r')"
 [ -d "$CONFIG/routes/$DOC" ] || panel_fail "no folder for the uploaded document ($DOC)"

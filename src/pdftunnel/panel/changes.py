@@ -23,7 +23,6 @@ from pdftunnel.panel.files import (
     ChangeError,
     TrashEntry,
     clean_file_name,
-    secret_address,
     stored_as_pdf,
 )
 from pdftunnel.panel.guard import FORM_KEY, SESSION_KEY, BodyStalledError
@@ -72,6 +71,24 @@ def _fresh(deps: PanelDeps) -> Documents:
 def _holder(documents: Documents, host: str, path: str, but: str | None) -> Entry | None:
     """The switched-on document that has this address, other than `but`."""
     for entry in documents.served:
+        document = entry.document
+        if (
+            entry.id != but
+            and document is not None
+            and (document.host, document.path)
+            == (
+                host,
+                path,
+            )
+        ):
+            return entry
+    return None
+
+
+def _other_with(documents: Documents, host: str, path: str, but: str | None) -> Entry | None:
+    """Any other document with this address, whatever its state: switched on or off, or broken
+    with a route.yaml that can be read. An address that is typed belongs to one document."""
+    for entry in documents.entries:
         document = entry.document
         if (
             entry.id != but
@@ -192,9 +209,6 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             "title": "",
             "host": first["name"],
             "address": "",
-            # Where the choice opens: most documents are public ones. What a form sends
-            # without the choice is still a secret address (`read_settings`)
-            "address_mode": "typed",
             "filename": "",
             "disposition": "inline",
             "description": "",
@@ -222,7 +236,6 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             name: form.get(name, "")
             for name in ("title", "host", "address", "filename", "description", "video")
         }
-        values["address_mode"] = form.get("address_mode", "secret")
         values["disposition"] = form.get("disposition", "inline")
         values["listed"] = "listed" in form
         values["enabled"] = "enabled" in form
@@ -245,10 +258,10 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             settings = read_settings(fields, hosts, upload_name=upload_name)
             if settings.errors:
                 raise UploadRefusedError(400, "panel.error.check", settings.errors)
-            holder = _holder(_fresh(deps), settings.data["host"], settings.data["path"], None)
-            if holder is not None and settings.data["enabled"]:
+            wanted = settings.document()
+            if _other_with(_fresh(deps), wanted.host, wanted.path, None) is not None:
                 raise UploadRefusedError(
-                    400, "panel.error.check", {"address": "panel.error.address_taken"}
+                    400, "panel.error.check", {"address": "panel.error.address_used"}
                 )
             chosen.append(settings)
 
@@ -259,7 +272,7 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             return Response(status_code=400)
         except UploadRefusedError as refusal:
             others = _fresh(deps)
-            holder = _holder(others, seen.get("host", ""), _typed_path(seen), None)
+            holder = _other_with(others, seen.get("host", ""), _typed_path(seen), None)
             errors = field_texts(request, refusal.errors, other=_label(holder) if holder else "")
             problem = error_text(request, refusal)
             if refusal.key in (
@@ -275,11 +288,11 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
         document = settings.document(created=now, updated=now)
         async with deps.changes:
             # Again, now that the file is here: another upload may have taken the address
-            holder = _holder(_fresh(deps), document.host, document.path, None)
-            if holder is not None and document.enabled:
+            holder = _other_with(_fresh(deps), document.host, document.path, None)
+            if holder is not None:
                 _discard(part)
                 errors = field_texts(
-                    request, {"address": "panel.error.address_taken"}, other=_label(holder)
+                    request, {"address": "panel.error.address_used"}, other=_label(holder)
                 )
                 return new_page(request, 400, typed_values(seen), errors)
             doc_id = await asyncio.to_thread(writer.new_id, document.label)
@@ -347,11 +360,13 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
                 settings = read_settings(form, list(deps.source.config.hosts), current=before)
                 holder = None
                 if not settings.errors:
-                    holder = _holder(
-                        _fresh(deps), settings.data["host"], settings.data["path"], doc_id
-                    )
-                    if holder is not None and before.enabled:
-                        settings.errors["address"] = "panel.error.address_taken"
+                    wanted = settings.document()
+                    # Asked only when the address moves: documents that shared one before this
+                    # rule keep working, and their other settings can still be saved
+                    if (wanted.host, wanted.path) != (before.host, before.path):
+                        holder = _other_with(_fresh(deps), wanted.host, wanted.path, doc_id)
+                    if holder is not None:
+                        settings.errors["address"] = "panel.error.address_used"
                 if settings.errors:
                     errors = field_texts(
                         request, settings.errors, other=_label(holder) if holder else ""
@@ -413,19 +428,6 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
             return shown(request, doc_id, status=500, errors=errors)
         deps.actions.record("replace", address_of(request), doc_id, "file")
         return _to(f"/d/{doc_id}", "replaced")
-
-    @app.post("/d/{raw_id}/secret", include_in_schema=False)
-    async def new_secret(request: Request, raw_id: str) -> Response:
-        try:
-            async with deps.changes:
-                doc_id, before = editable(raw_id)
-                after = before.model_copy(update={"path": secret_address(), "updated": _now()})
-                await asyncio.to_thread(writer.save, doc_id, after)
-                deps.refresh()
-        except _Refused as refused:
-            return refused.response
-        deps.actions.record("update", address_of(request), doc_id, "path")
-        return _to(f"/d/{doc_id}", "secret")
 
     async def switch(request: Request, raw_id: str, on: bool) -> Response:
         try:
@@ -587,8 +589,9 @@ def register_changes(app: FastAPI, deps: PanelDeps) -> None:
 
 
 def _typed_path(form: dict[str, str]) -> str:
-    typed = form.get("address", "").strip()
-    return typed if typed.startswith("/") or not typed else f"/{typed}"
+    """The address of a refused form as its document would have it, to name who holds it."""
+    typed = form.get("address", "").strip().rstrip("/")
+    return typed if typed.startswith("/") else f"/{typed}"
 
 
 async def housekeeping(deps: PanelDeps, start: bool = False) -> None:

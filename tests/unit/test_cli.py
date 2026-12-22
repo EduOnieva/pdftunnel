@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from pdftunnel import __version__
-from pdftunnel.cli import EXIT_CONFIG_ERROR, EXIT_START_ERROR, main, make_token
+from pdftunnel.cli import EXIT_CONFIG_ERROR, EXIT_START_ERROR, main
 from pdftunnel.config.loader import EXAMPLE_TEXT
 from pdftunnel.panel.password import hash_password, parse_hash_line
 from tests.conftest import FAKES_BIN, HOST, OTHER, write_document
@@ -52,7 +52,7 @@ def test_no_command_prints_help(capsys):
     assert "check-config" in out and "list" in out
 
 
-def test_help_warns_about_secret_addresses(capsys):
+def test_help_warns_that_addresses_are_printed(capsys):
     with pytest.raises(SystemExit):
         main(["check-config", "--help"])
     assert "Careful" in capsys.readouterr().out
@@ -66,15 +66,11 @@ def test_print_example_config(capsys):
     assert capsys.readouterr().out == EXAMPLE_TEXT
 
 
-def test_token(capsys):
-    assert main(["token"]) == 0
-    token = capsys.readouterr().out.strip()
-    assert len(token) == 22 and token.isalnum() and token.islower()
-    assert main(["token", "--length", "12"]) == 0
-    assert len(capsys.readouterr().out.strip()) == 12
-    assert main(["token", "--length", "4"]) == EXIT_CONFIG_ERROR
-    assert "guessed" in capsys.readouterr().err
-    assert make_token(8) != make_token(8)
+def test_token_is_gone(capsys):
+    """Until 2.3 it printed random characters for a secret address."""
+    with pytest.raises(SystemExit) as refused:
+        main(["token"])
+    assert refused.value.code == 2 and "invalid choice" in capsys.readouterr().err
 
 
 def test_environment_error(monkeypatch, capsys):

@@ -24,8 +24,8 @@ Cloudflare, and Cloudflare serves the visitors, with HTTPS and its cache in fron
   dark look, each with its own logo and icons if you give them, and your own stylesheet with
   your own font and a picture behind the page. No JavaScript, nothing loaded from another
   site.
-- **Secret links.** An address nobody can guess shares a document with whoever has the link,
-  no login. Documents that are not on a list page ask search engines to stay away.
+- **Listed or not.** A document that is not on a list page is reached by its link alone, and
+  asks search engines to stay away.
 - **The right headers.** PDFs open in the browser under the name you choose, accents
   included; Range requests for the viewer, `ETag` and `Last-Modified`, and a `Cache-Control`
   on every answer.
@@ -40,7 +40,7 @@ Cloudflare, and Cloudflare serves the visitors, with HTTPS and its cache in fron
 <p>
   <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/list-page.png" width="250" alt="A list page on a phone: a logo, a title, three links, and three cards, the first one pinned">
   <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-documents.png" width="250" alt="The panel on a phone: a menu of four tabs, and the documents of one host name, newest first, each with its link, its state, its opens and a button to copy the link">
-  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-new.png" width="250" alt="The panel's form for a new document: title, a secret or a typed address, a short description, on the list page or not, and the other settings">
+  <img src="https://raw.githubusercontent.com/EduOnieva/pdftunnel/main/docs/screenshots/panel-new.png" width="250" alt="The panel's form for a new document: title, address, a short description, on the list page or not, and the other settings">
 </p>
 
 A list page, the panel's documents, and the form for a new one, on a phone. The names and
@@ -112,8 +112,6 @@ access: false                # true: only with a valid Cloudflare Access login
   `routes/<id>/files/` under its address, at once, with an optional file list
   (`listing: true`). The panel shows such a document and can switch it off or delete it, but
   it is made and filled by hand.
-- `pdftunnel token` prints 22 random characters for a secret address. Nobody guesses it, but
-  anyone the link is forwarded to can open it, which is the point.
 - `/healthz`, `/api/...` and `/_pdftunnel/...` belong to the application and cannot be
   addresses.
 - A file that is not there yet is "not found" until it arrives; nothing has to be reloaded.
@@ -236,10 +234,10 @@ Home Assistant.
   Tuesday from the same code, so fixes in the base image arrive with a `pull`, and so does
   the newest cloudflared.
 - **CLI.** `docker exec pdftunnel pdftunnel check-config | list | print-config |
-  print-page | print-example-config | print-example-pages | token | healthcheck`, and on
+  print-page | print-example-config | print-example-pages | healthcheck`, and on
   their own
-  `hash-password` and `migrate`. `check-config` and `list` print every address, the secret
-  ones too.
+  `hash-password` and `migrate`. `check-config` and `list` print every address, the
+  unlisted ones too.
 - **Something wrong.** The wiki's
   [Troubleshooting](https://github.com/EduOnieva/pdftunnel/wiki/Troubleshooting) page goes
   message by message.
@@ -268,8 +266,7 @@ token enables it, since it names your documents. Security reports go through
 [`SECURITY.md`](https://github.com/EduOnieva/pdftunnel/blob/main/SECURITY.md).
 
 What it does not do: the public side has no login of its own. Public documents are public; a
-secret link is as private as the people who have it, and stops being secret once it is on a
-list page; anything that must require a login goes behind Cloudflare Access.
+document that is not listed is as private as the people who have its link; anything that must require a login goes behind Cloudflare Access.
 
 ## Development
 

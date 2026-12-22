@@ -33,7 +33,6 @@ FOLDER_MODE = 0o755
 TRASH_FILE = "trash.yaml"
 DOCUMENT_DIR = "document"  # a deleted document's folder, inside its trash entry
 ALPHABET = string.ascii_lowercase + string.digits
-SECRET_LENGTH = 22
 LONGEST_FILE_NAME = 100
 # A file system takes 255 bytes for a name, and a letter can be three or four of them
 LONGEST_FILE_NAME_BYTES = 240
@@ -94,11 +93,6 @@ def stored_as_pdf(name: str | None) -> bool:
     is; one put there by hand may not be. A replacement keeps the stored name and the name
     decides the content type, so under `notes.txt` a new PDF would be sent as text."""
     return name is not None and name.lower().endswith(".pdf")
-
-
-def secret_address() -> str:
-    """A slash and 22 random characters: an address nobody can guess."""
-    return "/" + "".join(secrets.choice(ALPHABET) for _ in range(SECRET_LENGTH))
 
 
 def document_data(document: Document) -> dict[str, Any]:

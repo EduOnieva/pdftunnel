@@ -4,13 +4,14 @@ The rules are the ones of `route.yaml`: the form's values go through the same mo
 problem is given back under its field, as the name of a text.
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import ValidationError
 
 from pdftunnel.config.schema import Document
-from pdftunnel.panel.files import clean_file_name, secret_address
+from pdftunnel.panel.files import clean_file_name
 
 # A field of the model -> the field of the form that the problem is shown at
 _FIELD_OF = {
@@ -22,6 +23,27 @@ _FIELD_OF = {
     "description": "description",
     "video": "video",
 }
+
+LONGEST_ADDRESS = 200
+# Small letters, digits, hyphens, dots and underscores, in parts with one slash between them. No
+# part starts with a dot. Written out as ASCII: `\w` and `\d` would take other alphabets
+_TYPED_ADDRESS = re.compile(r"/|(?:/[a-z0-9][a-z0-9._-]*)+/?")
+
+
+def typed_address(raw: str) -> str | None:
+    """An address as a person types it into a form, or None when the panel does not take it.
+
+    A rule of the panel's forms, stricter than the one of `route.yaml`: what is typed here is
+    the link as it will be printed, said and typed again, so it holds nothing that a browser
+    would write another way (a space, an accent, a capital letter, a `%`), and nothing that
+    cannot be seen. A document that is there keeps the address it has: `read_settings` only
+    asks for an address that is new."""
+    text = raw.strip()
+    if text and not text.startswith("/"):
+        text = f"/{text}"  # a person types "price-list" as often as "/price-list"
+    if len(text) > LONGEST_ADDRESS or _TYPED_ADDRESS.fullmatch(text) is None:
+        return None
+    return text
 
 
 @dataclass
@@ -49,11 +71,12 @@ def read_settings(
     if data["host"] not in hosts:
         settings.errors["host"] = "panel.error.host"
     typed = form.get("address", "").strip()
-    if current is None and form.get("address_mode", "secret") != "typed":
-        data["path"] = secret_address()
-    else:
-        # A person types "price-list" as often as "/price-list"
-        data["path"] = typed if typed.startswith("/") or not typed else f"/{typed}"
+    # A person types "price-list" as often as "/price-list"
+    data["path"] = typed if typed.startswith("/") or not typed else f"/{typed}"
+    # The address a document has stays good, whatever it is: it may be older than this rule, or
+    # made by hand. Only one that is typed new must pass
+    if (current is None or data["path"] != current.path) and typed_address(typed) is None:
+        settings.errors["address"] = "panel.error.address"
     stored = current.file if current is not None else clean_file_name(upload_name or "")
     data["file"] = stored
     # Empty: the file's own name. For a document that is there, what it has stays

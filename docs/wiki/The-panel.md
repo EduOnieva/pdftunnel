@@ -70,7 +70,7 @@ does the same.
 |---|---|
 | Documents | Every document, grouped by host name and newest first: title, link, on or off, on the list page or not, size, date, opens. A card opens its document, and has its own button to copy the link |
 | New document | Upload a PDF and choose its settings |
-| One document | Its link with a copy button; its state and opens with on / off and pin to the top of the list page; its settings; a new file; a new secret address; delete |
+| One document | Its link with a copy button; its state and opens with on / off and pin to the top of the list page; its settings; a new file; delete |
 | Trash | What was deleted or replaced, with the day each entry is removed for good |
 | Log | The last 200 things that were done, newest first, in the panel's language and with the document's title |
 
@@ -81,13 +81,19 @@ The settings of a document:
 | The file | A PDF, up to `panel.upload_max_mb` |
 | Title | 1 to 120 characters |
 | Public name | One of `hosts:` |
-| Address | Typed by you, or a secret one: a slash and 22 random characters. A new document's form opens on "I type the address"; without an address nothing is saved |
+| Address | Typed by you: small letters, digits, `-`, `_` and `.`, in parts with `/` between them, at most 200 characters; `/` alone is the host name itself. No other document of that public name may have it, switched on or off. Without an address nothing is saved |
 | File name the reader sees | Default: the uploaded file's own name |
 | How it opens | In the browser, or as a download |
 | Short description, video link | Optional; shown on the document's card on the list page |
 | On the list page | "No" also asks search engines to leave the document out |
 | Switched on | Off: the address answers "not found"; nothing is deleted |
 
+- **The address rule is the panel's.** It is asked of an address that is typed new. A document
+  keeps the address it has, also one made by hand that the form would not take (a capital
+  letter, a space, an accent), and its other settings can be saved; the rule speaks when that
+  address is changed. `route.yaml` itself takes more ([[Configuration]]).
+- Until 2.3 the panel could make a "secret address" of 22 random characters. Such a document
+  is served as before: its address is an address like any other, and can be changed.
 - Every setting is a plain field of both forms. With one name in `hosts:`, the public name is
   not asked for.
 - An upload is read as it arrives and written straight to disk: it is never held in memory.

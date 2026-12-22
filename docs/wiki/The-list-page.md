@@ -135,8 +135,8 @@ cards follow in the page's `order`.
 name; for a host name without a list page it starts unticked. A ticked document is on the page
 at the next visit: the page is sent with `no-cache`.
 
-**A secret address stops being secret once the document is on the page.** The card is a link
-to it, for every visitor and every search engine.
+**A document on the page is public.** The card is a link to it, for every visitor and every
+search engine, whatever its address looks like.
 
 ## Search engines
 

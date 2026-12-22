@@ -2,7 +2,26 @@
 
 ## Unreleased
 
+### Removed
+- The secret address. The panel no longer offers "Make a secret address" for a new document,
+  nor "New secret address" on a document's page (`POST /d/<id>/secret`), and the command
+  `pdftunnel token` is gone. A document that has such an address is served as before: it is an
+  address like any other, and the panel shows it and lets it be changed.
+
 ### Changed
+- A new document always gets the address that is typed, and the panel checks it: small
+  letters, digits, `-`, `_` and `.`, in parts with `/` between them; no part starts with a
+  dot; at most 200 characters; `/` alone stays good. A capital letter, a space, an accent, a
+  `%` and every character that cannot be seen are refused, before the file is read. On a
+  phone the field no longer starts with a capital letter or corrects what is typed.
+- One address, one document: the panel refuses a typed address that any other document of
+  that host name has, whether that one is switched on, switched off or broken. Until now only
+  a switched-on document held its address.
+- Both rules are the panel's, and they are asked of an address that is typed new. Nothing
+  changes in `route.yaml` or in what is served: a document keeps the address it has, documents
+  that share an address keep working, and their other settings can still be saved.
+- The help of `check-config` and `list` says "the unlisted ones too" where it said "the secret
+  ones too".
 - In the panel's two forms the fold "More options" is gone: the file name the reader sees, how
   the document opens and the video link are plain fields, where the fold was. In the fold they
   were easy to miss.

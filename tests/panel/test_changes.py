@@ -1,6 +1,7 @@
 """Uploads, settings, switches and the trash, through the panel's own pages."""
 
 import asyncio
+import itertools
 import json
 import os
 import re
@@ -57,6 +58,9 @@ def actions(paths) -> list[tuple[str, str | None]]:
     return [(line["action"], line.get("id")) for line in lines]
 
 
+_ADDRESSES = itertools.count(1)
+
+
 async def upload(
     signed: httpx.AsyncClient,
     deps,
@@ -65,7 +69,14 @@ async def upload(
     path: str = "/new",
     **fields: str,
 ) -> httpx.Response:
-    data = {"csrf": csrf_of(deps, signed), "title": "Price list", "host": HOST, "enabled": "1"}
+    # Every upload needs its own address: the form has no other way to one
+    data = {
+        "csrf": csrf_of(deps, signed),
+        "title": "Price list",
+        "host": HOST,
+        "address": f"/upload-{next(_ADDRESSES)}",
+        "enabled": "1",
+    }
     data.update(fields)
     if path != "/new":
         data = {"csrf": data["csrf"], **fields}
@@ -99,8 +110,8 @@ class TestUpload:
         assert response.headers["location"] == f"/d/{doc_id}?m=created"
         assert doc_id.startswith("price-list-")
         document = document_of(paths, doc_id)
-        # The defaults: a secret address, the file's own name, not listed, switched on
-        assert re.fullmatch(r"/[a-z0-9]{22}", document.path)
+        # The defaults: the file's own name, not listed, switched on
+        assert re.fullmatch(r"/upload-\d+", document.path)
         assert document.file == "Price list.pdf" and document.filename == "Price list.pdf"
         assert document.title == "Price list" and document.enabled and not document.listed
         assert document.disposition.value == "inline" and not document.access
@@ -119,8 +130,7 @@ class TestUpload:
             signed,
             deps,
             host=OTHER,
-            address_mode="typed",
-            address="price list/año",  # no slash at the start: a person types it so
+            address="price-list/2027.pdf",  # no slash at the start: a person types it so
             filename="Lista 2027.pdf",
             disposition="attachment",
             description="Valid until June.",
@@ -129,14 +139,14 @@ class TestUpload:
         )
         assert response.status_code == 303
         document = document_of(paths, new_ids(paths, before)[0])
-        assert (document.host, document.path) == (OTHER, "/price list/año")
+        assert (document.host, document.path) == (OTHER, "/price-list/2027.pdf")
         assert document.filename == "Lista 2027.pdf" and document.disposition.value == "attachment"
         assert document.description == "Valid until June." and document.listed
         assert document.video == "https://video.example/watch/abc"
 
     async def test_switched_off_when_the_tick_is_not_there(self, signed, deps, paths):
         before = ids(paths)
-        data = {"csrf": csrf_of(deps, signed), "title": "Off", "host": HOST}
+        data = {"csrf": csrf_of(deps, signed), "title": "Off", "host": HOST, "address": "/quiet"}
         await signed.post("/new", data=data, files={"file": ("a.pdf", PDF, "application/pdf")})
         assert not document_of(paths, new_ids(paths, before)[0]).enabled
 
@@ -150,7 +160,7 @@ class TestUpload:
 
     async def test_the_route_yaml_is_written_in_order(self, signed, deps, paths):
         before = ids(paths)
-        await upload(signed, deps, address_mode="typed", address="/ordered")
+        await upload(signed, deps, address="/ordered")
         text = (paths.routes_dir / new_ids(paths, before)[0] / "route.yaml").read_text()
         keys = [line.split(":")[0] for line in text.splitlines()]
         assert keys == [
@@ -186,6 +196,7 @@ class TestUpload:
                 ("csrf", None, csrf_of(deps, signed).encode()),
                 ("title", None, b"Hostile"),
                 ("host", None, HOST.encode()),
+                ("address", None, b"/by-hand"),
                 ("file", name, PDF),
             ]
         )
@@ -235,6 +246,7 @@ class TestRefusedUploads:
                 ("csrf", None, csrf_of(deps, signed).encode()),
                 ("title", None, b"Big"),
                 ("host", None, HOST.encode()),
+                ("address", None, b"/by-hand"),
             ]
         ).rsplit(f"--{BOUNDARY}--".encode(), 1)[0]
         head += FILE_HEAD + b"%PDF-"
@@ -258,6 +270,7 @@ class TestRefusedUploads:
                 ("csrf", None, csrf_of(deps, signed).encode()),
                 ("title", None, b"Cut"),
                 ("host", None, HOST.encode()),
+                ("address", None, b"/by-hand"),
                 ("file", "c.pdf", PDF + b"x" * 5000),
             ]
         )
@@ -273,7 +286,6 @@ class TestRefusedUploads:
                 ("csrf", None, csrf_of(deps, signed).encode()),
                 ("title", None, b"Wrong address"),
                 ("host", None, HOST.encode()),
-                ("address_mode", None, b"typed"),
                 ("address", None, b"/api/status"),
             ]
         ).rsplit(f"--{BOUNDARY}--".encode(), 1)[0]
@@ -292,30 +304,22 @@ class TestRefusedUploads:
         assert 'id="address-error"' in response.text
         assert list(paths.incoming_dir.iterdir()) == []
 
-    async def test_the_form_as_it_opens_saves_nothing_without_an_address(self, signed, deps, paths):
-        """The choice opens on "I type the address" with an empty field: sent like that, the
-        form is refused at the address, and the choice the person made is shown again."""
+    async def test_nothing_is_saved_without_an_address(self, signed, deps, paths):
         before = ids(paths)
-        response = await upload(signed, deps, address_mode="typed", address="")
+        response = await upload(signed, deps, address="")
         assert response.status_code == 400 and 'id="address-error"' in response.text
-        assert 'name="address_mode" value="typed" checked' in response.text
-        assert 'name="address_mode" value="secret" checked' not in response.text
         assert new_ids(paths, before) == [] and list(paths.incoming_dir.iterdir()) == []
 
-    async def test_a_refused_form_keeps_the_secret_choice(self, signed, deps, paths):
-        response = await upload(signed, deps, address_mode="secret", title="")
-        assert response.status_code == 400
-        assert 'name="address_mode" value="secret" checked' in response.text
-        assert 'name="address_mode" value="typed" checked' not in response.text
-
-    async def test_a_form_without_the_choice_still_gets_a_secret_address(self, signed, deps, paths):
-        """A page that was open before the update, or a script: as in 2.0."""
+    async def test_a_form_of_an_old_page_is_read_by_its_address(self, signed, deps, paths):
+        """A page that was open before the update still sends the choice "secret". Since 2.3
+        there is no such address: the field decides, and empty it saves nothing."""
         before = ids(paths)
-        response = await upload(signed, deps)
-        assert response.status_code == 303
-        (doc_id,) = new_ids(paths, before)
-        route = yaml.safe_load((paths.routes_dir / doc_id / "route.yaml").read_text())
-        assert re.fullmatch(r"/[a-z0-9]{22}", route["path"])
+        refused = await upload(signed, deps, address_mode="secret", address="")
+        assert refused.status_code == 400 and 'id="address-error"' in refused.text
+        assert "address_mode" not in refused.text and ids(paths) == before
+        taken = await upload(signed, deps, address_mode="secret", address="/typed-all-the-same")
+        assert taken.status_code == 303
+        assert document_of(paths, new_ids(paths, before)[0]).path == "/typed-all-the-same"
 
     @pytest.mark.parametrize(
         "address", ["/api/x", "/healthz", "/_pdftunnel/x", "/a//b", "/a/../b", "/a?b", "/a#b", ""]
@@ -324,24 +328,105 @@ class TestRefusedUploads:
         self, signed, deps, paths, address
     ):
         before = ids(paths)
-        response = await upload(signed, deps, address_mode="typed", address=address)
+        response = await upload(signed, deps, address=address)
         assert response.status_code == 400 and 'id="address-error"' in response.text
         assert ids(paths) == before
 
-    async def test_a_typed_address_that_a_switched_on_document_has(self, signed, deps, paths):
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "/Price-List",  # a capital letter: /price-list would be another address
+            "/price list",
+            "/price\u00a0list",  # a no-break space
+            "/price\u200blist",  # a zero-width space: nobody sees it
+            "/price\u202elist",  # a right-to-left mark
+            "/price\u2028list",  # a line separator
+            "/cat\u00e1logo",
+            "/cata\u0301logo",  # the same accent, written as two characters
+            "/a\u2215b",  # a division slash, which looks like a slash
+            "/a\uff0fb",  # a full-width slash
+            "/\uff50\uff52\uff49\uff43\uff45",  # full-width letters
+            "/\u0661\u0662\u0663",  # digits of another alphabet
+            "/a\\b",
+            "/a%20b",
+            "/%2e%2e/x",
+            "/a\x00b",
+            "/a\tb",
+            "/.env",
+            "/a/.hidden",
+            "/a/./b",
+            "//",
+            '/a"b',
+            "/a<b>",
+            "https://docs.example.com/price-list",
+            "docs.example.com:8080/x",
+            "/" + "a" * 200,
+        ],
+    )
+    async def test_a_typed_address_the_panel_does_not_take(self, signed, deps, paths, address):
+        """The file's own rule would take most of these. The form does not: what is typed is
+        the link as it will be said, printed and typed again."""
         before = ids(paths)
-        response = await upload(signed, deps, address_mode="typed", address="/download")
-        assert response.status_code == 400 and "catalogue.pdf" in response.text  # says which
-        assert ids(paths) == before
-        # A document that is switched off takes no address away
-        ok = await upload(signed, deps, address_mode="typed", address="/off")
-        assert ok.status_code == 303
-        # And switched off itself, it may share the address
-        off = {"csrf": csrf_of(deps, signed), "title": "T", "host": HOST, "address_mode": "typed"}
-        shared = await signed.post(
-            "/new", data={**off, "address": "/download"}, files={"file": ("a.pdf", PDF)}
+        response = await upload(signed, deps, address=address)
+        assert response.status_code == 400 and 'id="address-error"' in response.text
+        assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        ("typed", "saved"),
+        [
+            ("/price-list", "/price-list"),
+            ("price-list", "/price-list"),
+            ("  /price-list  ", "/price-list"),
+            ("/docs-2027/price_list.v2.pdf", "/docs-2027/price_list.v2.pdf"),
+            ("/k7f3q9x2m4n8p1r5t6w0ab", "/k7f3q9x2m4n8p1r5t6w0ab"),  # what a secret one was
+            ("/price-list/", "/price-list"),
+            ("/" + "a" * 199, "/" + "a" * 199),
+        ],
+    )
+    async def test_a_typed_address_the_panel_takes(self, signed, deps, paths, typed, saved):
+        before = ids(paths)
+        response = await upload(signed, deps, address=typed)
+        assert response.status_code == 303
+        assert document_of(paths, new_ids(paths, before)[0]).path == saved
+
+    async def test_the_bare_name_of_a_host(self, signed, deps, paths):
+        """A document at `/` is a good address: one host name of the fixture has it free."""
+        deps.source.reconfigure(
+            Config(hosts=[HOST, OTHER, "third.example.net"], panel={"host": PANEL})
         )
-        assert shared.status_code == 303
+        before = ids(paths)
+        response = await upload(signed, deps, host="third.example.net", address="/")
+        assert response.status_code == 303
+        assert document_of(paths, new_ids(paths, before)[0]).path == "/"
+
+    @pytest.mark.parametrize(
+        ("address", "holder"),
+        [
+            ("/download", "catalogue.pdf"),  # switched on
+            ("/off", "o.pdf"),  # switched off: since 2.3 it holds its address too
+            ("/private", "p.pdf"),  # broken here (it needs a login), and its file can be read
+        ],
+    )
+    async def test_a_typed_address_that_another_document_has(
+        self, signed, deps, paths, address, holder
+    ):
+        """One address, one document, whatever the state of either."""
+        deps.source.reconfigure(Config(hosts=[HOST, OTHER], panel={"host": PANEL}))
+        before = ids(paths)
+        response = await upload(signed, deps, address=address)
+        assert response.status_code == 400 and 'id="address-error"' in response.text
+        assert holder in response.text  # says which one
+        assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
+        # Switched off itself, the new one may not share it either
+        off = {"csrf": csrf_of(deps, signed), "title": "T", "host": HOST, "address": address}
+        shared = await signed.post("/new", data=off, files={"file": ("a.pdf", PDF)})
+        assert shared.status_code == 400 and ids(paths) == before
+
+    async def test_the_same_address_under_another_host_name_is_another_address(
+        self, signed, deps, paths
+    ):
+        response = await upload(signed, deps, host=OTHER, address="/download")
+        assert response.status_code == 303
 
     @pytest.mark.parametrize(
         ("field", "value"),
@@ -370,7 +455,12 @@ class TestRefusedUploads:
         wrong = await signed.post("/new", data=data, files={"file": ("a.pdf", PDF)})
         assert wrong.status_code == 403
         body = raw_body(
-            [("title", None, b"T"), ("host", None, HOST.encode()), ("file", "a.pdf", PDF)]
+            [
+                ("title", None, b"T"),
+                ("host", None, HOST.encode()),
+                ("address", None, b"/by-hand"),
+                ("file", "a.pdf", PDF),
+            ]
         )
         assert (await signed.post("/new", content=body, headers=RAW)).status_code == 403
         fine = await upload(signed, deps)
@@ -478,8 +568,53 @@ class TestSettings:
         response = await self.save(signed, deps, "download-a1b2", address="/secret-k7f3q9x2")
         assert response.status_code == 400 and "s.pdf" in response.text  # says which document
         assert document_of(paths, "download-a1b2").path == "/download"
-        # Switched off, it may take any address: it takes none away
-        assert (await self.save(signed, deps, "off-0ff1", address="/download")).status_code == 303
+        # Since 2.3 the state of neither one matters: a switched-off document cannot take the
+        # address either, nor can any document take the address of a switched-off one
+        off = await self.save(signed, deps, "off-0ff1", address="/download")
+        assert off.status_code == 400 and document_of(paths, "off-0ff1").path == "/off"
+        taken = await self.save(signed, deps, "download-a1b2", address="/off")
+        assert taken.status_code == 400 and "o.pdf" in taken.text
+
+    async def test_documents_that_share_an_address_keep_their_other_settings(
+        self, signed, deps, paths
+    ):
+        """Two made before 2.3, or by hand: one switched off on the address of another. Its
+        title can still be saved; the rule speaks only when an address moves."""
+        write_document(
+            paths,
+            "twin-tw1n",
+            {"host": HOST, "path": "/download", "file": "a.pdf", "enabled": False},
+            {"a.pdf": PDF},
+        )
+        deps.source.reconfigure()
+        saved = await self.save(signed, deps, "twin-tw1n", address="/download", title="Twin")
+        assert saved.status_code == 303 and document_of(paths, "twin-tw1n").title == "Twin"
+        assert served(paths).match(HOST, "/download") is not None  # the other one still answers
+
+    async def test_an_address_older_than_the_rule_stays_until_it_is_changed(
+        self, signed, deps, paths
+    ):
+        write_document(
+            paths,
+            "old-0ld1",
+            {"host": HOST, "path": "/Lista de precios", "file": "a.pdf"},
+            {"a.pdf": PDF},
+        )
+        deps.source.reconfigure()
+        kept = await self.save(signed, deps, "old-0ld1", address="/Lista de precios", title="Old")
+        assert kept.status_code == 303 and document_of(paths, "old-0ld1").title == "Old"
+        assert served(paths).match(HOST, "/Lista de precios") is not None
+        other = await self.save(signed, deps, "old-0ld1", address="/Otra lista")
+        assert other.status_code == 400 and 'id="address-error"' in other.text
+        moved = await self.save(signed, deps, "old-0ld1", address="/lista-de-precios")
+        assert moved.status_code == 303
+
+    async def test_the_same_address_under_another_host_name(self, signed, deps, paths):
+        moved = await self.save(signed, deps, "download-a1b2", host=OTHER, address="/download")
+        assert moved.status_code == 303
+        # The move of the host name alone is a move of the address: / is taken there
+        back = await self.save(signed, deps, "catalogue-k3f9", host=OTHER, address="/")
+        assert back.status_code == 400 and "x.pdf" in back.text
 
     async def test_what_the_form_does_not_hold_stays(self, signed, deps, paths):
         deps.source.reconfigure(
@@ -506,22 +641,19 @@ class TestSettings:
         assert line["action"] == "update" and line["id"] == "download-a1b2"
         assert line["detail"] == "title, video" and "s3cr3t" not in paths.actions_file.read_text()
 
-    async def test_a_new_secret_address_each_time(self, signed, deps, paths):
+    async def test_the_address_of_a_secret_one_is_gone(self, signed, deps, paths):
+        """Until 2.3 this address gave a document 22 random characters as its address."""
         token = {"csrf": csrf_of(deps, signed)}
-        seen = set()
-        for _ in range(3):
-            response = await signed.post("/d/download-a1b2/secret", data=token)
-            assert response.status_code == 303
-            seen.add(document_of(paths, "download-a1b2").path)
-        assert len(seen) == 3 and all(re.fullmatch(r"/[a-z0-9]{22}", path) for path in seen)
-        assert served(paths).match(HOST, "/download") is None  # the old address no longer works
+        response = await signed.post("/d/download-a1b2/secret", data=token)
+        assert response.status_code == 404
+        assert document_of(paths, "download-a1b2").path == "/download"
 
     @pytest.mark.parametrize("doc_id", ["docs-d0c5", "nothing-here-0000", "%2e%2e", ".trash"])
     async def test_what_the_panel_does_not_edit(self, signed, deps, paths, doc_id):
         """A folder document is made by hand; what is not a document is not found."""
         token = {"csrf": csrf_of(deps, signed)}
-        for path in (f"/d/{doc_id}", f"/d/{doc_id}/secret"):
-            assert (await signed.post(path, data={**token, "title": "T"})).status_code == 404
+        saved = await signed.post(f"/d/{doc_id}", data={**token, "title": "T"})
+        assert saved.status_code == 404
         response = await signed.post(
             f"/d/{doc_id}/file", data=token, files={"file": ("a.pdf", PDF)}
         )
@@ -596,7 +728,7 @@ class TestAFileThatIsNotStoredAsAPdf:
         assert 'action="/d/by-hand-h4nd/file"' not in html and 'type="file"' not in html
         assert "This file is not a PDF. It was put there by hand" in html
         # Everything else about it stays in the panel
-        for action in ("", "/secret", "/disable", "/delete"):
+        for action in ("", "/disable", "/delete"):
             assert f'action="/d/by-hand-h4nd{action}"' in html
         response = await upload(signed, deps, b"%PDF-new", "new.pdf", "/d/by-hand-h4nd/file")
         assert response.status_code == 404 and response.text == "Not found\n"
@@ -941,7 +1073,7 @@ class TestTrash:
         """It comes back switched off, and the live document keeps working."""
         await self.delete(signed, deps, "download-a1b2")
         (entry,) = deps.writer.entries()
-        await upload(signed, deps, b"%PDF-the new owner", address_mode="typed", address="/download")
+        await upload(signed, deps, b"%PDF-the new owner", address="/download")
         back = await signed.post(
             f"/trash/{entry.name}/restore", data={"csrf": csrf_of(deps, signed)}
         )
@@ -1060,7 +1192,6 @@ async def test_nothing_is_written_outside_routes_and_panel(signed, deps, paths):
         ).status_code == 303
         form = {**token, "title": "Changed", "host": HOST, "address": "/changed"}
         assert (await signed.post(f"/d/{doc_id}", data=form)).status_code == 303
-        assert (await signed.post(f"/d/{doc_id}/secret", data=token)).status_code == 303
         assert (await signed.post(f"/d/{doc_id}/disable", data=token)).status_code == 303
         assert (await signed.post(f"/d/{doc_id}/delete", data=token)).status_code == 303
         entry = next(e for e in deps.writer.entries() if e.kind == "document")
@@ -1068,7 +1199,7 @@ async def test_nothing_is_written_outside_routes_and_panel(signed, deps, paths):
         for item in deps.writer.entries():
             assert (await signed.post(f"/trash/{item.name}/delete", data=token)).status_code == 303
         await housekeeping(deps)
-        assert len(actions(paths)) == 8
+        assert len(actions(paths)) == 7
     finally:
         for folder in locked:
             folder.chmod(0o755)
@@ -1099,7 +1230,7 @@ class TestWhatHappensMeanwhile:
             return reader
 
         monkeypatch.setattr(changes, "_receive", and_then_another_takes_it)
-        response = await upload(signed, deps, address_mode="typed", address="/wanted")
+        response = await upload(signed, deps, address="/wanted")
         assert response.status_code == 400 and 'id="address-error"' in response.text
         assert ids(paths) == before and list(paths.incoming_dir.iterdir()) == []
 
@@ -1130,7 +1261,12 @@ class TestWhatHappensMeanwhile:
         value, session = deps.sessions.issue(7)
         token = deps.sessions.csrf_token(session).encode()
         head = raw_body(
-            [("csrf", None, token), ("title", None, b"T"), ("host", None, HOST.encode())]
+            [
+                ("csrf", None, token),
+                ("title", None, b"T"),
+                ("host", None, HOST.encode()),
+                ("address", None, b"/by-hand"),
+            ]
         )
         head = head.rsplit(f"--{BOUNDARY}--".encode(), 1)[0] + FILE_HEAD + b"%PDF-half of a file"
         messages: list[dict[str, Any]] = []
@@ -1198,7 +1334,7 @@ class TestWhatHappensMeanwhile:
         assert (await signed.post(f"/trash/{odd.name}/delete", data=token)).status_code == 303
         assert not odd.exists()
 
-    @pytest.mark.parametrize("action", ["secret", "disable", "enable", "delete"])
+    @pytest.mark.parametrize("action", ["disable", "enable", "delete"])
     async def test_a_document_that_is_no_longer_there(self, signed, deps, paths, action):
         import shutil
 
@@ -1270,6 +1406,7 @@ class TestAnUploadThatStopsArriving:
             ("csrf", None, token),
             ("title", None, b"Typed before"),
             ("host", None, HOST.encode()),
+            ("address", None, b"/by-hand"),
             ("enabled", None, b"1"),
         ]
 
@@ -1458,7 +1595,12 @@ class TestWhatTheThirdReviewFound:
         value, session = deps.sessions.issue(7)
         token = deps.sessions.csrf_token(session).encode()
         head = raw_body(
-            [("csrf", None, token), ("title", None, b"T"), ("host", None, HOST.encode())]
+            [
+                ("csrf", None, token),
+                ("title", None, b"T"),
+                ("host", None, HOST.encode()),
+                ("address", None, b"/by-hand"),
+            ]
         )
         head = head.rsplit(f"--{BOUNDARY}--".encode(), 1)[0] + FILE_HEAD + b"%PDF-half of a file"
         arriving = asyncio.Event()
@@ -1549,7 +1691,7 @@ class TestWhatTheThirdReviewFound:
         assert forms == ["/logout", "/d/zz-broken-b4d1/delete"]
         form = {**token, "title": "T", "host": HOST, "address": "/x"}
         assert (await signed.post("/d/zz-broken-b4d1", data=form)).status_code == 404
-        for action in ("secret", "enable", "disable"):
+        for action in ("enable", "disable"):
             assert (await signed.post(f"/d/zz-broken-b4d1/{action}", data=token)).status_code == 404
         response = await upload(signed, deps, PDF, "b.pdf", "/d/zz-broken-b4d1/file")
         assert response.status_code == 404

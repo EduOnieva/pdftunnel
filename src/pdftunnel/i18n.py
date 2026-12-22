@@ -90,13 +90,8 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.field.title": "Title",
         "panel.field.pdf": "The PDF",
         "panel.field.pdf.limit": "Up to {megabytes} MB.",
-        "panel.field.address.secret": "Make a secret address",
-        "panel.field.address.typed": "I type the address",
         "panel.field.filename.hint": "Empty: the file's own name.",
-        "panel.field.listed.hint": (
-            "Ticked: on the list page, and open to search engines. A secret address stops "
-            "being secret there."
-        ),
+        "panel.field.listed.hint": "Ticked: on the list page, and open to search engines.",
         "panel.save": "Save",
         "panel.replace.title": "Replace the file",
         "panel.replace.submit": "Replace",
@@ -104,7 +99,6 @@ TEXTS: dict[Language, dict[str, str]] = {
             "This file is not a PDF. It was put there by hand, and it is replaced by hand."
         ),
         "panel.actions.title": "More",
-        "panel.secret.submit": "New secret address",
         "panel.enable.submit": "Switch on",
         "panel.disable.submit": "Switch off",
         "panel.pin.submit": "Pin to the top",
@@ -124,7 +118,6 @@ TEXTS: dict[Language, dict[str, str]] = {
             "The file was replaced. Cloudflare may still show the old file for up to "
             "{minutes} minutes."
         ),
-        "panel.done.secret": "The document has a new address. The old one no longer works.",
         "panel.done.enabled": "Switched on.",
         "panel.done.disabled": 'Switched off: its address answers "not found".',
         "panel.done.pinned": "Pinned: it is now the first one on the list page.",
@@ -146,9 +139,11 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.title": "A title of 1 to 120 characters, on one line.",
         "panel.error.host": "Choose one of the public names.",
         "panel.error.address": (
-            "An address starts with / and has no ?, # or empty parts; /healthz, /api and "
-            "/_pdftunnel are taken by pdftunnel."
+            "An address is made of small letters, digits, hyphens, dots and underscores, with "
+            "/ between its parts, for example /price-list-2027. /healthz, /api and /_pdftunnel "
+            "are taken by pdftunnel."
         ),
+        "panel.error.address_used": "Another document has this address: {other}.",
         "panel.error.address_taken": (
             "Another document that is switched on has this address: {other}."
         ),
@@ -253,12 +248,9 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.field.title": "Título",
         "panel.field.pdf": "El PDF",
         "panel.field.pdf.limit": "Hasta {megabytes} MB.",
-        "panel.field.address.secret": "Crear una dirección secreta",
-        "panel.field.address.typed": "Escribo yo la dirección",
         "panel.field.filename.hint": "Vacío: el nombre del propio archivo.",
         "panel.field.listed.hint": (
-            "Marcado: aparece en la página de lista y los buscadores pueden encontrarlo. Una "
-            "dirección secreta deja de serlo ahí."
+            "Marcado: aparece en la página de lista y los buscadores pueden encontrarlo."
         ),
         "panel.save": "Guardar",
         "panel.replace.title": "Sustituir el archivo",
@@ -267,7 +259,6 @@ TEXTS: dict[Language, dict[str, str]] = {
             "Este archivo no es un PDF. Se puso a mano, y se sustituye a mano."
         ),
         "panel.actions.title": "Más",
-        "panel.secret.submit": "Nueva dirección secreta",
         "panel.enable.submit": "Activar",
         "panel.disable.submit": "Desactivar",
         "panel.pin.submit": "Fijar",
@@ -287,7 +278,6 @@ TEXTS: dict[Language, dict[str, str]] = {
             "El archivo se ha sustituido. Cloudflare puede seguir mostrando el anterior hasta "
             "{minutes} minutos."
         ),
-        "panel.done.secret": "El documento tiene una dirección nueva. La anterior ya no funciona.",
         "panel.done.enabled": "Activado.",
         "panel.done.disabled": "Desactivado: su dirección responde «no encontrado».",
         "panel.done.pinned": "Fijado: ahora es el primero de la página de lista.",
@@ -313,9 +303,11 @@ TEXTS: dict[Language, dict[str, str]] = {
         "panel.error.title": "Un título de 1 a 120 caracteres, en una línea.",
         "panel.error.host": "Elige uno de los nombres públicos.",
         "panel.error.address": (
-            "Una dirección empieza por / y no lleva ?, # ni partes vacías; /healthz, /api y "
-            "/_pdftunnel son de pdftunnel."
+            "Una dirección se escribe con letras minúsculas, cifras, guiones, puntos y guiones "
+            "bajos, con / entre sus partes; por ejemplo /lista-de-precios-2027. /healthz, /api "
+            "y /_pdftunnel son de pdftunnel."
         ),
+        "panel.error.address_used": "Otro documento tiene esta dirección: {other}.",
         "panel.error.address_taken": "Otro documento activado tiene esta dirección: {other}.",
         "panel.error.filename": "Un nombre de archivo sencillo, sin barras ni comillas.",
         "panel.error.disposition": "Elige cómo se abre.",

@@ -329,13 +329,16 @@ class TestTheListOfDocuments:
 
 
 class TestTheForms:
-    async def test_the_address_choice_opens_on_typed(self, signed):
-        html = (await signed.get("/new", params={"lang": "en"})).text
-        typed = '<input type="radio" name="address_mode" value="typed" checked> I type the address'
-        secret = '<input type="radio" name="address_mode" value="secret"> Make a secret address'
-        assert typed in html and secret in html
-        assert html.index(typed) < html.index(secret) < html.index('id="address"')
-        assert html.count(" checked>") >= 1 and html.count('name="address_mode"') == 2
+    async def test_the_address_is_one_plain_field(self, signed):
+        """Until 2.3 it was a choice: typed, or a secret one made by the panel."""
+        for page in ("/new", "/d/download-a1b2"):
+            html = (await signed.get(page, params={"lang": "en"})).text
+            assert "address_mode" not in html and "secret" not in html.lower()
+            field = re.search(r'<input id="address"[^>]*>', html)
+            assert field is not None and " required " in field[0]
+            # A phone must not change what is typed
+            for attribute in ('autocapitalize="none"', 'autocorrect="off"', 'spellcheck="false"'):
+                assert attribute in field[0]
 
     async def test_every_setting_is_a_plain_field(self, signed, deps, paths):
         """Until 2.3 three of them sat in a fold, "More options", and were easy to miss."""
@@ -433,7 +436,6 @@ class TestOneDocument:
             'id="video"',
             'action="/d/download-a1b2/file"',
             "<dt>File</dt>",
-            'action="/d/download-a1b2/secret"',
             'action="/d/download-a1b2/delete"',
         ]
         places = [html.index(mark) for mark in marks]

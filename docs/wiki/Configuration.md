@@ -27,7 +27,7 @@ The files are checked every `RELOAD_SECONDS` (2 by default).
 
 `pdftunnel check-config` validates everything and lists the documents and the list pages;
 `pdftunnel list` shows the documents as a table; `pdftunnel print-config` shows the general
-settings in use. `check-config` and `list` print every address, the secret ones too.
+settings in use. `check-config` and `list` print every address, the unlisted ones too.
 
 ## Environment variables
 

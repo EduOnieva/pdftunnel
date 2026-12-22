@@ -7,8 +7,6 @@ only read.
 import argparse
 import asyncio
 import getpass
-import secrets
-import string
 import sys
 import urllib.error
 import urllib.request
@@ -53,10 +51,9 @@ from pdftunnel.web.pages import card_entries, list_page_html
 EXIT_FAILED = 1  # a command that began its work and could not finish it
 EXIT_CONFIG_ERROR = 2
 EXIT_START_ERROR = 3
-TOKEN_ALPHABET = string.ascii_lowercase + string.digits
 
 
-PRINTS_ADDRESSES = "Careful: it prints every address, the secret ones too."
+PRINTS_ADDRESSES = "Careful: it prints every address, the unlisted ones too."
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -109,8 +106,6 @@ def build_parser() -> argparse.ArgumentParser:
     acting.add_argument(
         "--dry-run", dest="act", action="store_false", help="print the plan only (the default)"
     )
-    token = commands.add_parser("token", help="print a random token for a secret address")
-    token.add_argument("--length", type=int, default=22, help="characters (default 22)")
     return parser
 
 
@@ -139,12 +134,6 @@ def hash_password_command() -> int:
     return 0
 
 
-def make_token(length: int) -> str:
-    if length < 8:
-        raise ValueError("a token shorter than 8 characters can be guessed")
-    return "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(length))
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command is None:
@@ -155,13 +144,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "print-example-pages":
         print(EXAMPLE_PAGES, end="")
-        return 0
-    if args.command == "token":
-        try:
-            print(make_token(args.length))
-        except ValueError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return EXIT_CONFIG_ERROR
         return 0
     if args.command == "hash-password":
         return hash_password_command()

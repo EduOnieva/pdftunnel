@@ -5,7 +5,7 @@
    first byte arrives. A mistake in the address must not cost an upload of 100 MB. #}
 <form method="post" action="/new" enctype="multipart/form-data" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  {{ settings.fields(values, errors, hosts, false) }}
+  {{ settings.fields(values, errors, hosts) }}
   <label class="choice"><input type="checkbox" name="enabled" value="1"{% if values.enabled %} checked{% endif %}> {{ words["panel.field.enabled"] }}</label>
   {{ settings.more(values, errors) }}
 

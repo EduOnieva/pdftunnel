@@ -114,7 +114,7 @@ Tell the owner before you change any of these, say what you want to change and w
 ## Privacy
 
 - This repository is public. Use `docs.example.com`, `files.example.com` and the like in code, tests, examples, docs and commit messages. Never a real host name, token, address or e-mail, and never the name of a real server or deployment.
-- `pdftunnel check-config`, `print-config` and `list` print secret links. Never ask for their output from a real deployment, and never paste such output into a file.
+- `pdftunnel check-config` and `list` print every address, the unlisted ones too. Never ask for their output from a real deployment, and never paste such output into a file.
 - Stay inside this repository. Do not open, list or search anything outside it unless you are asked to.
 - No logo of another company goes into this repository: not in code, not in tests, not in the docs, not in a screenshot. The icons of a list page are files that the owner of a site puts into `site/`. Tests and screenshots use made-up names and pictures.
 

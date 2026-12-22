@@ -1,7 +1,7 @@
 # Troubleshooting
 
 Start with `docker logs pdftunnel` and `docker logs pdftunnel-panel`, then
-`docker exec pdftunnel pdftunnel check-config` (it prints the secret addresses too). The
+`docker exec pdftunnel pdftunnel check-config` (it prints every address, the unlisted ones too). The
 lines below are the ones people ask about.
 
 ## At startup

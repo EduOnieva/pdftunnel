@@ -130,12 +130,11 @@ docker exec pdftunnel pdftunnel healthcheck             # what Docker's HEALTHCH
 docker exec pdftunnel pdftunnel print-page --host <name> > page.html   # a list page as one file
 docker run --rm eduonieva/pdftunnel print-example-config   # the commented config.yaml
 docker run --rm eduonieva/pdftunnel print-example-pages    # the commented site/pages.yaml
-docker run --rm eduonieva/pdftunnel token [--length N]     # random characters for a secret address
 docker run --rm -it eduonieva/pdftunnel hash-password      # the line for the panel's password
 docker run --rm -v "$PWD/config:/config" eduonieva/pdftunnel migrate --host <name>   # from 1.x
 ```
 
-**Careful:** `check-config` and `list` print every address, the secret ones too. Do not paste
+**Careful:** `check-config` and `list` print every address, the unlisted ones too. Do not paste
 their output where others read it.
 
 `print-page` shows a list page before its host name is public ([[The list page]]). It prints

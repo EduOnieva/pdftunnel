@@ -92,9 +92,8 @@ that setting.
 
 A document that is not `listed` answers with `X-Robots-Tag: noindex`: a request to search
 engines to leave it out of their results. It is not a lock, and AI crawlers are handled at
-Cloudflare (*Security* > *Settings* > *AI Crawler and Agent access policies*), not here. A
-secret address stays secret only while nobody publishes it: once a document is on a list page,
-it is public.
+Cloudflare (*Security* > *Settings* > *AI Crawler and Agent access policies*), not here. An
+address that is hard to guess is not a lock either: whoever has the link opens the document.
 
 ## Cloudflare Access
 

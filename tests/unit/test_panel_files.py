@@ -14,7 +14,6 @@ from pdftunnel.panel.files import (
     Writer,
     clean_file_name,
     document_data,
-    secret_address,
 )
 from pdftunnel.serve.routes import FileMatch, RouteTable
 from pdftunnel.store import ID_PATTERN, DocumentStore, read_document
@@ -103,15 +102,6 @@ class TestCleanFileName:
         name = clean_file_name(raw)
         assert "/" not in name and "\x00" not in name and not name.startswith(".")
         assert Document(host=HOST, path="/a", file=name).file == name
-
-
-def test_a_secret_address_is_22_characters_and_new_each_time():
-    addresses = {secret_address() for _ in range(50)}
-    assert len(addresses) == 50
-    for address in addresses:
-        assert address[0] == "/" and len(address) == 23
-        assert set(address[1:]) <= set("abcdefghijklmnopqrstuvwxyz0123456789")
-        assert Document(host=HOST, path=address, file="a.pdf").path == address
 
 
 class TestIds:
