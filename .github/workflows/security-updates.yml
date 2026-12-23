@@ -24,9 +24,13 @@ on:
 permissions:
   contents: read
 
+# One run after another, and every one waits its turn. Every CI run of the repository starts
+# this workflow, and by default only one run can wait in a group: a newer one takes its place,
+# so a fix could be left unmerged without a word.
 concurrency:
   group: security-updates
   cancel-in-progress: false
+  queue: max
 
 jobs:
   merge:

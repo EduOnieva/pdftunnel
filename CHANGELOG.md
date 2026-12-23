@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Nothing changes in what pdftunnel does or in how it is set up. One change in how a security
+Nothing changes in what pdftunnel does or in how it is set up. Two changes in how a security
 fix reaches the published images.
 
 ### Changed
@@ -11,6 +11,11 @@ fix reaches the published images.
   Until now such a fix always waited for a person. The two versions in Dependabot's message
   now decide: only two plain three-part versions of which the last part grew (1.2.3 to 1.2.4)
   are a patch update. Anything else still waits for a person.
+
+### Fixed
+- Every run of the workflow *Security updates* waits its turn. Only one could wait behind the
+  run at work, and a newer one took its place: with several pull requests at once, a fix
+  could be left unmerged without a word.
 
 ## 2.5 - 2026-12-22
 
