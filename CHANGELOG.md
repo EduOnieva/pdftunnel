@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.6 - 2026-12-23
 
-Nothing changes in what pdftunnel does or in how it is set up. Two changes in how a security
-fix reaches the published images.
+Nothing changes in what pdftunnel does or in how it is set up: a 2.5 `/config` folder works
+unchanged, and there is nothing to do but pull. Two changes in how a security fix reaches the
+published images.
 
 ### Changed
 - The workflow *Security updates* also judges a package of which Dependabot's list does not

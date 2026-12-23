@@ -231,7 +231,7 @@ Home Assistant.
   `site/`, `state/counters.json` and `panel/`. Back that folder up and the containers are
   disposable. A backup can leave out `routes/.incoming/` and `panel/secret.key`.
 - **Updating.** `docker compose pull && docker compose up -d`. Image tags follow the
-  branches: `latest` is `main`, which moves at releases; `2.5` pins a release and `2` its
+  branches: `latest` is `main`, which moves at releases; `2.6` pins a release and `2` its
   newest; `develop` is the `develop` branch. On Docker Hub (`eduonieva/pdftunnel`) and GHCR
   (`ghcr.io/eduonieva/pdftunnel`), for amd64 and arm64. The release tags are rebuilt every
   Tuesday from the same code, so fixes in the base image arrive with a `pull`, and so does
