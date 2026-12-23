@@ -41,7 +41,7 @@ tests/
   web/            every public endpoint through httpx against the ASGI app
   panel/          every page and form of the panel, the same way
 scripts/smoke.sh  the built image, as the compose file runs it, with a bogus token
-scripts/only-patch-updates.sh  reads a Dependabot commit for the workflow "Security updates"
+scripts/only_patch_updates.py  reads a Dependabot commit for the workflow "Security updates"
 docs/wiki/        these pages; pushed to the GitHub wiki
 ```
 
@@ -146,7 +146,7 @@ Three things keep the published images current, each in its own way:
 The third row is the workflow *Security updates*. It merges a pull request only when CI
 succeeded on it, Dependabot opened it against `main`, it has one commit of Dependabot's that
 changes nothing but `pyproject.toml` and `uv.lock`, and every update in it is a patch
-(`scripts/only-patch-updates.sh` reads that from the commit message, and says no to whatever
+(`scripts/only_patch_updates.py` reads that from the commit message, and says no to whatever
 is unclear). Then it starts the Release workflow on `main`, which publishes `latest`, `X.Y` and
 `X`, and merges `main` into `develop`. When that last merge does not go through by itself, the
 run says so, and it is done by hand.
@@ -155,6 +155,12 @@ run says so, and it is done by hand.
   updates*. Without them no such pull request is ever opened, and the workflow does nothing.
 - A fix that comes as a minor or a major update is not merged: its pull request stays open,
   with CI's result on it. Packages numbered `0.x` release their fixes that way.
+- Dependabot's list says of most packages what kind of update it is, and that line decides.
+  Of some it does not say; a package that another package pulls in is the usual case. Then
+  the two versions in the text of the message decide: both must be three plain numbers, the
+  first two the same and the last one bigger (`0.16.0` to `0.16.1`), and the new one must be
+  the version the list names. A version written any other way (`1.2.3.post1`, `2026.12`)
+  waits for a person.
 - After such a merge `main` has a commit that no release names. The image still says the
   version of the last release, as it does after a Tuesday rebuild.
 

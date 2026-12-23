@@ -1,5 +1,5 @@
 UV ?= uv
-PY_TARGETS := src/pdftunnel tests
+PY_TARGETS := src/pdftunnel tests scripts
 IMAGE ?= pdftunnel:dev
 
 .PHONY: install fmt lint type test lock-check check build run smoke clean

@@ -7,7 +7,7 @@ name: Security updates
 # CI has finished. It merges the pull request only if all of this holds:
 #   - CI succeeded, on a pull request that Dependabot opened against main;
 #   - it has one commit, Dependabot's own, and changes nothing but pyproject.toml and uv.lock;
-#   - every update in it is a patch (scripts/only-patch-updates.sh reads the commit message).
+#   - every update in it is a patch (scripts/only_patch_updates.py reads the commit message).
 # Everything else, a minor or a major update included, stays open for a person.
 #
 # What a workflow does with its own token starts no other workflow, except one that is started
@@ -66,7 +66,7 @@ jobs:
             *) leave "#$number changes: $files" ;;
           esac
           gh api "repos/$GH_REPO/commits/$HEAD_SHA" --jq .commit.message \
-            | scripts/only-patch-updates.sh || leave "#$number is more than a patch update"
+            | python3 scripts/only_patch_updates.py || leave "#$number is more than a patch update"
           echo "number=$number" >> "$GITHUB_OUTPUT"
       - name: merge it, and publish the images from main
         if: steps.check.outputs.number

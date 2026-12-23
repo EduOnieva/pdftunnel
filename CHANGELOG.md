@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Nothing changes in what pdftunnel does or in how it is set up. One change in how a security
+fix reaches the published images.
+
+### Changed
+- The workflow *Security updates* also judges a package of which Dependabot's list does not
+  say what kind of update it is; a package that another package pulls in is the usual case.
+  Until now such a fix always waited for a person. The two versions in Dependabot's message
+  now decide: only two plain three-part versions of which the last part grew (1.2.3 to 1.2.4)
+  are a patch update. Anything else still waits for a person.
+
 ## 2.5 - 2026-12-22
 
 A 2.4 `/config` folder works unchanged. Two changes to the panel's forms; nothing changes in

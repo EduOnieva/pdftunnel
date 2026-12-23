@@ -55,7 +55,7 @@ tests/
   web/          every public endpoint through httpx against the ASGI app
   panel/        every page and form of the panel, the same way
 scripts/smoke.sh  the built image, both containers, as the compose file runs them
-scripts/only-patch-updates.sh  reads a Dependabot commit for the workflow "Security updates"
+scripts/only_patch_updates.py  reads a Dependabot commit for the workflow "Security updates"
 docs/wiki/      the guides (pushed to the GitHub wiki by hand)
 ```
 
